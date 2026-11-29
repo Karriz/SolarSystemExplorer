@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "body": "umbriel",
+  "width": 2048,
+  "height": 1024,
+  "observedFraction": 0.4039,
+  "source": "JPL/USGS Voyager 2 monochrome southern-hemisphere mosaic with calibrated geometric albedo and subtle spectrophotometric tint: Dark ancient slate-gray cratered surface (p_V ~ 0.21) preserving the bright white Wunda crater floor ring from Voyager 2 southern-hemisphere mosaic; unobserved northern hemisphere smoothly extrapolated",
+  "longitude": "east-positive-minus180-to180",
+  "observedPercentiles": [
+    0.23455065488815308,
+    0.30946895480155945,
+    0.37123778462409973,
+    0.46207696199417114
+  ],
+  "linearLuminanceRange": [
+    0.09765101224184036,
+    0.5637161731719971
+  ],
+  "limitations": "Voyager 2 observed only 40.4% of Umbriel (southern hemisphere during the Jan 1986 Uranian solstice). The unobserved northern hemisphere is smoothly extrapolated from observed border reflectance with subtle procedural texture. Reconstructed visible appearance, not calibrated global visible RGB. No height inferred from brightness.",
+  "deliveredSha256": "cde1a29baa4d5b5965dfeeaaaf2a0457cad14f307f133ce428e35fe95cb32184",
+  "bytes": 768506
+}

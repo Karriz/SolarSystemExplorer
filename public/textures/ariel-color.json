@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "body": "ariel",
+  "width": 2048,
+  "height": 1024,
+  "observedFraction": 0.3798,
+  "source": "JPL/USGS Voyager 2 monochrome southern-hemisphere mosaic with calibrated geometric albedo and subtle spectrophotometric tint: Bright clean frosty gray water-ice surface (p_V ~ 0.39) with resurfaced canyon floors and bright crater ejecta from Voyager 2 southern-hemisphere mosaic; unobserved northern hemisphere smoothly extrapolated",
+  "longitude": "east-positive-minus180-to180",
+  "observedPercentiles": [
+    0.1811642348766327,
+    0.22322797775268555,
+    0.2874408960342407,
+    0.39675530791282654
+  ],
+  "linearLuminanceRange": [
+    0.1979999989271164,
+    0.6666666865348816
+  ],
+  "limitations": "Voyager 2 observed only 38.0% of Ariel (southern hemisphere during the Jan 1986 Uranian solstice). The unobserved northern hemisphere is smoothly extrapolated from observed border reflectance with subtle procedural texture. Reconstructed visible appearance, not calibrated global visible RGB. No height inferred from brightness.",
+  "deliveredSha256": "529e04323b27c9d359447f0284b5aa74fddeffe09c60af39d97a2805dab2f609",
+  "bytes": 863096
+}

@@ -1,0 +1,38 @@
+{
+  "source": "JPL SBDB & Horizons API",
+  "url": "https://ssd-api.jpl.nasa.gov/sbdb.api",
+  "timeConvention": "TDB",
+  "osculatingElements": {
+    "fullname": "29P/Schwassmann-Wachmann 1",
+    "spkid": 1000079,
+    "epochJd": 2459866.5,
+    "e": 0.04479814451705345,
+    "q": 5.775128023153281,
+    "a": 6.045976554592639,
+    "i": 9.36477140871115,
+    "om": 312.3909165450346,
+    "w": 50.66270007179723,
+    "ma": 84.63508074083563,
+    "tpJd": 2458589.925905566
+  },
+  "samples": [
+    {
+      "date": "2019-04-15T12:00:00+00:00",
+      "julianDateTDB": 2458589.0,
+      "positionJ2000EclipticAu": [
+        5.715393862335179,
+        0.2602477112647321,
+        0.725330728495609
+      ]
+    },
+    {
+      "date": "2026-11-15T12:00:00+00:00",
+      "julianDateTDB": 2461360.0,
+      "positionJ2000EclipticAu": [
+        -6.227201980623549,
+        -0.6648271733047358,
+        -0.8314231126278341
+      ]
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "body": "pluto",
+  "width": 4096,
+  "height": 2048,
+  "source": "New Horizons MVIC PIA11707 global visible color fused with 300 m LORRI/MVIC monochrome mosaic",
+  "longitude": "east-positive-minus180-to180",
+  "observedFraction": 0.7693122149361377,
+  "monoPercentiles": [
+    16.0,
+    123.0,
+    165.0,
+    191.0
+  ],
+  "linearLuminanceRange": [
+    0.014999999664723873,
+    0.8199999928474426
+  ],
+  "limitations": "Observed New Horizons imagery covers 76.9% of Pluto; southern-winter polar darkness (lat < -38 deg) uses smooth extrapolated frost fill.",
+  "deliveredSha256": "b5a8df85e7cb3ebb3c31a10ab89f133d1dd0bb101de2f0170af469e8858d90e9",
+  "bytes": 4839388
+}

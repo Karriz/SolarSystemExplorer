@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "body": "triton",
+  "width": 4096,
+  "height": 2048,
+  "observedFraction": 0.6111,
+  "source": "USGS Voyager 2 600 m global color mosaic (Triton_Voyager2_ClrMosaic_GlobalFill_600m.tif) with restrained visible-reflectance balance and smooth extrapolation across unobserved northern winter latitudes",
+  "longitude": "east-positive-minus180-to180",
+  "observedPercentiles": [
+    0.12770405411720276,
+    0.3700005114078522,
+    0.563174307346344
+  ],
+  "linearLuminanceRange": [
+    0.12123848497867584,
+    0.9982759356498718
+  ],
+  "limitations": "Voyager 2 observed 61.1% of Triton (mainly south of ~+30 to +45 deg N) using orange/green/violet filters; northern winter latitudes are smoothly extrapolated from border reflectance with gentle procedural texture. No height inferred from brightness.",
+  "deliveredSha256": "e304c6742cc2e0b11e6e665f149d785176b0cc3aaa8470e654946908e0ab4190",
+  "bytes": 4060040
+}

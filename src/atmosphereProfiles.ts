@@ -1,5 +1,5 @@
 export type OpticalRgb = readonly [number, number, number]
-export type AtmosphereBody = 'earth' | 'mars' | 'venus' | 'titan'
+export type AtmosphereBody = 'earth' | 'mars' | 'venus' | 'titan' | 'pluto' | 'triton'
 export type CloudProfile = {
   baseKm: number; topKm: number; edgeKm: number
   extinction: number; albedo: OpticalRgb; g: number
@@ -86,4 +86,46 @@ export const titanAtmosphere: AtmosphereProfile = {
   source: 'https://pdsatmospheres.nmsu.edu/data_and_services/atmospheres_data/Huygens/DISR.html',
   description: 'Modeled nitrogen air and layered tholin haze · Huygens-constrained optics',
 }
-export const atmosphereProfiles = { earth: earthAtmosphere, mars: marsAtmosphere, venus: venusAtmosphere, titan: titanAtmosphere }
+
+/** Tenuous nitrogen and blue photochemical haze reference constrained by New
+ * Horizons Alice/MVIC limb observations (Gladstone et al. 2016; Cheng et al.
+ * 2017). Optically thin overhead (~2% extinction) with a delicate icy-blue
+ * forward-scattered limb glow along the horizon and crescent terminator. */
+export const plutoAtmosphere: AtmosphereProfile = {
+  id: 'pluto', radiusKm: 1188.3, heightKm: 200,
+  rayleigh: [.000018, .000044, .00011], rayleighScaleKm: 52,
+  aerosolScattering: [.00012, .00028, .00062], aerosolAbsorption: [.00002, .000015, .00001],
+  aerosolScaleKm: 42, aerosolG: [.68, .74, .80],
+  ozoneAbsorption: [0, 0, 0], ozoneCenterKm: 25, ozoneWidthKm: 15,
+  groundAlbedo: .28, sunAngularRadius: .00012,
+  source: 'https://science.nasa.gov/photojournal/plutos-blue-sky/',
+  description: 'Modeled tenuous nitrogen air and blue photochemical haze · New Horizons-constrained optics',
+}
+
+/** Tenuous nitrogen and methane-photolysis limb haze constrained by Voyager 2
+ * UVS/ISS observations (Broadfoot et al. 1989; Pollack et al. 1990). Surface
+ * pressure is ~14 microbar; optically thin overhead with a faint icy-blue
+ * forward-scattered horizon glow above Triton’s bright nitrogen-ice cap. */
+export const tritonAtmosphere: AtmosphereProfile = {
+  id: 'triton', radiusKm: 1352.6, heightKm: 160,
+  rayleigh: [.000014, .000036, .000095], rayleighScaleKm: 26,
+  aerosolScattering: [.00009, .00021, .00046], aerosolAbsorption: [.000015, .000012, .00001],
+  aerosolScaleKm: 28, aerosolG: [.66, .72, .78],
+  ozoneAbsorption: [0, 0, 0], ozoneCenterKm: 25, ozoneWidthKm: 15,
+  groundAlbedo: .65, sunAngularRadius: .00015,
+  source: 'https://science.nasa.gov/photojournal/triton-limb-haze/',
+  description: 'Modeled tenuous nitrogen air and faint blue limb haze · Voyager 2-constrained optics',
+}
+
+export const atmosphereProfiles: Record<AtmosphereBody, AtmosphereProfile> = {
+  earth: earthAtmosphere,
+  mars: marsAtmosphere,
+  venus: venusAtmosphere,
+  titan: titanAtmosphere,
+  pluto: plutoAtmosphere,
+  triton: tritonAtmosphere,
+}
+export const atmosphereBodyOrder = Object.keys(atmosphereProfiles) as AtmosphereBody[]
+export function isAtmosphereBody(id: string): id is AtmosphereBody {
+  return Object.hasOwn(atmosphereProfiles, id)
+}

@@ -62,6 +62,16 @@ export class AtmosphereRenderer {
   readonly profile: AtmosphereProfile
   constructor(profile: AtmosphereProfile = earthAtmosphere) { this.profile = profile }
 
+  /** Expose active optical and camera state for dynamic OutputPass slot binding. */
+  slotState() {
+    return {
+      profile: this.profile,
+      lighting: this.lighting,
+      inverseProjection: this.inverseProjection.value,
+      unitsKm: AU_KM,
+    }
+  }
+
   configureOutput(material: THREE.RawShaderMaterial, prefix = '') {
     const uniforms = { ...this.lighting,
       atmCameraKm: this.cameraKm, atmViewToBody: this.viewToBody, atmInverseProjection: this.inverseProjection,

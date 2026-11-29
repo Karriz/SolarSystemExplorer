@@ -3,6 +3,7 @@ import { configureAtmosphericLighting } from './atmosphericLighting.ts'
 import type { AtmosphericLighting } from './AtmosphereRenderer.ts'
 import type { AtmosphereProfile } from './atmosphereProfiles.ts'
 import { configureLiquidSurfaceMaterial, type LiquidMaterialState } from './liquidSurfaceMaterial.ts'
+import { configureIoVolcanoMaterial, type IoVolcanoState } from './ioVolcanoMaterial.ts'
 import { configurePlanetaryLighting, type PlanetaryLightingState } from './planetaryLighting.ts'
 import { bodyInfo } from './ephemeris.ts'
 import type { TerrainBody } from './terrain.ts'
@@ -66,9 +67,10 @@ export class CubeTerrainLayer {
   private readonly atmosphere?:{state:AtmosphericLighting;profile:AtmosphereProfile}
   private readonly liquid?:LiquidMaterialState
   private readonly planetaryLighting?:PlanetaryLightingState
-  constructor(body:THREE.Mesh,onStatus:(status:TerrainStatus)=>void,baseUrl:string,surface?:SurfaceState,hillshade?:HillshadeState,bodyId:TerrainBody='moon',hillshadeTexture?:GlobalHillshadeLayer,profile:SolidSurfaceProfile=planetRenderProfiles[bodyId as SolidSurfaceBody],atmosphere?:{state:AtmosphericLighting;profile:AtmosphereProfile},liquid?:LiquidMaterialState,planetaryLighting?:PlanetaryLightingState){
+  private readonly ioVolcano?:IoVolcanoState
+  constructor(body:THREE.Mesh,onStatus:(status:TerrainStatus)=>void,baseUrl:string,surface?:SurfaceState,hillshade?:HillshadeState,bodyId:TerrainBody='moon',hillshadeTexture?:GlobalHillshadeLayer,profile:SolidSurfaceProfile=planetRenderProfiles[bodyId as SolidSurfaceBody],atmosphere?:{state:AtmosphericLighting;profile:AtmosphereProfile},liquid?:LiquidMaterialState,planetaryLighting?:PlanetaryLightingState,ioVolcano?:IoVolcanoState){
     this.body=body;this.onStatus=onStatus;this.surface=surface;this.bodyId=bodyId;this.profile=profile
-    this.hillshade=hillshade;this.hillshadeTexture=hillshadeTexture;this.atmosphere=atmosphere;this.liquid=liquid;this.planetaryLighting=planetaryLighting
+    this.hillshade=hillshade;this.hillshadeTexture=hillshadeTexture;this.atmosphere=atmosphere;this.liquid=liquid;this.planetaryLighting=planetaryLighting;this.ioVolcano=ioVolcano
     this.radiusMeters=bodyInfo[bodyId].radiusKm*1000
     this.base=body.material as THREE.MeshStandardMaterial
     this.material=this.createLevelMaterial(0)
@@ -110,6 +112,7 @@ export class CubeTerrainLayer {
     const meshSpacingMeters=(Math.PI/2*this.radiusMeters/2**z)/(SIZE-1)
     if(this.hillshade)configureTerrainHillshade(mat,this.hillshade,this.hillshadeTexture,{cubeMesh:true,radiusMeters:this.radiusMeters,meshSpacingMeters})
     if(this.liquid&&this.profile.liquid)configureLiquidSurfaceMaterial(mat,this.liquid,this.profile.liquid)
+    if(this.ioVolcano)configureIoVolcanoMaterial(mat,this.ioVolcano)
     if(this.atmosphere)configureAtmosphericLighting(mat,this.atmosphere.state,false,this.atmosphere.profile)
     if(this.planetaryLighting)configurePlanetaryLighting(mat,this.planetaryLighting,this.bodyId)
     return mat

@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "body": "vesta",
+  "width": 4096,
+  "height": 2048,
+  "source": "Dawn FC HAMO 74 ppd global monochrome mosaic calibrated to Vesta basaltic visible reflectance (~0.38 geometric albedo)",
+  "longitude": "east-positive-minus180-to180",
+  "observedFraction": 1.0,
+  "monoPercentiles": [
+    1.0,
+    79.0,
+    113.0,
+    126.0
+  ],
+  "linearLuminanceRange": [
+    0.13369998335838318,
+    0.7865999937057495
+  ],
+  "limitations": "Reconstructed near-neutral visible basaltic reflectance from Dawn clear-filter mosaic; not calibrated multi-band RGB.",
+  "deliveredSha256": "8d3baaa99351d187f1f9fd9c72ecfedd429ce5d3571bb6889a23f84e4be1779d",
+  "bytes": 5082750
+}

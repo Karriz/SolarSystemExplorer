@@ -1,33 +1,57 @@
 import * as THREE from 'three'
 import { rayEllipsoidInterval } from './atmosphereMath'
 import { giantBodies, giantPlanetProfiles, giantBoundaryRadius, isGiantBody, AU_KM } from './giantPlanetProfiles'
-import { bodyInfo, bodyOrder, orbitPathAt, planetOrder, positionAt, radiusAu, satelliteOrder, satelliteParents, satellitePeriods, parentOf, type BodyId } from './ephemeris'
+import { bodyInfo, bodyOrder, heliocentricVelocityAt, isHyperbolicBody, julianDate, orbitPathAt, positionAt, radiusAu, satelliteOrder, satelliteParents, satellitePeriods, parentOf, type BodyId } from './ephemeris'
 import { bodyRegistry } from './bodyRegistry'
 import { textureSources } from './textureSources'
 import { orientationAt } from './orientation'
-import { constrainCamera, SURFACE_CLEARANCE } from './cameraSafety'
+import { constrainCamera, SURFACE_CLEARANCE, surfaceClearanceFor } from './cameraSafety'
 import { createCameraOrbit, type BodyCameraControls } from './cameraOrbit'
 import { GlobeTerrainLayer, type TerrainStatus } from './GlobeTerrainLayer'
 import { CubeTerrainLayer } from './CubeTerrainLayer'
 import { cubeSphereGeometry } from './cubeSphere'
 import { PlanetSurfaceRenderer, type SurfaceColorStatus } from './PlanetSurfaceRenderer'
 import { isSolidSurfaceBody, planetRenderProfiles, type SolidSurfaceProfile, type SolidSurfaceBody } from './planetRenderProfiles'
+import { isSmallBodyMesh, smallBodyProfiles } from './smallBodyProfiles'
+import { acquireRegolithTexture, configureSmallBodyMaterial, MeshBvh, radialSmallBodyRadius, raycastSmallBodyMesh, releaseRegolithTexture, SmallBodyMeshRenderer } from './SmallBodyMeshRenderer'
+import { buildProceduralAsteroidMesh, catalogBodyOrbitPoints, catalogBodyPosition, catalogSpinState, previewArchetype, type CatalogSmallBody } from './SmallBodyCatalog'
+import type { AsteroidArchetype } from './proceduralAsteroid'
+import { CometActivityRenderer, cometProfiles, isActiveComet } from './CometActivityRenderer'
+import { isPlumeBody, MoonPlumeRenderer, type PlumeBody } from './MoonPlumeRenderer'
+import { AuroraRenderer, isAuroraBody, type AuroraBody } from './AuroraRenderer'
+import { BeltDustRenderer } from './BeltDustRenderer'
+import { RingParticlesRenderer } from './RingParticlesRenderer'
 import { terrainBodies, type TerrainBody } from './terrain'
 import { RegionalTerrainLayer, type RegionalMetrics } from './RegionalTerrainLayer'
 import { EarthSurfaceRenderer } from './EarthSurfaceRenderer'
 import { surfaceState, type SurfaceState } from './surfaceMaterial'
 import { geoDirection, pilotLocations } from './terrainPilot'
-import { fitTerrainShadow } from './terrainShadows'
+import { fitSmallBodyShadow, fitTerrainShadow } from './terrainShadows'
 import { AtmosphereRenderPipeline } from './AtmosphereRenderPipeline'
-import type { AtmosphereBody } from './atmosphereProfiles'
+import { atmosphereBodyOrder, isAtmosphereBody, type AtmosphereBody } from './atmosphereProfiles'
 import { CelestialSky } from './celestialSky'
 import { planetaryLightingState, updatePlanetaryLighting, type PlanetaryLightingState } from './planetaryLighting'
 
-export type ScreenMarker = { id: BodyId; x: number; y: number; visible: boolean }
+export type ScreenMarker = { id: string; x: number; y: number; visible: boolean; label?: string; color?: string; isCatalog?: boolean }
 export type OrbitFilter = { planets: boolean; moons: boolean; smallBodies: boolean }
+
+type DynamicSmallBodyEntry = {
+  body: CatalogSmallBody
+  mesh: THREE.Mesh
+  childMesh: THREE.Mesh | null
+  bvh: MeshBvh | null
+  orbit: THREE.LineLoop
+  pinned: boolean
+  maxRadiusAu: number
+  archetype: AsteroidArchetype
+  spin: { ra: number; dec: number; w0: number; rateDegPerDay: number }
+}
 const DAY_MS = 86400000
 const DEG = Math.PI / 180
 const MAX_RESIDENT_SOLID_SURFACES = 4
+const MAX_RESIDENT_SMALL_BODIES = 6
+/** Close-up ring gravel field (RingParticlesRenderer). Disabled for now. */
+const RING_PARTICLES_ENABLED = false
 
 function vector(id: BodyId, date: Date): THREE.Vector3 {
   const p = positionAt(id, date)
@@ -84,7 +108,7 @@ export class ExplorerScene {
   selected: BodyId = 'sun'
   date = new Date()
   showOrbits = true
-  private orbitFilter: OrbitFilter = { planets: true, moons: true, smallBodies: true }
+  private orbitFilter: OrbitFilter = { planets: true, moons: true, smallBodies: false }
   onMarkers: (markers: ScreenMarker[]) => void
   private frame = 0
   private previousFrameTime: number | null = null
@@ -96,12 +120,22 @@ export class ExplorerScene {
   private terrainSun = new THREE.DirectionalLight('#fff0d0', 0)
   private satelliteOrbits = new Map<BodyId, THREE.LineLoop>()
   private moonOrbitDate = 0
-  private planetOrbits = new Map<BodyId, THREE.LineLoop>()
+  private planetOrbits = new Map<BodyId, THREE.Line>()
   private planetOrbitDate = 0
   private textureLoader = new THREE.TextureLoader()
   private earthSurface!: EarthSurfaceRenderer
   private planetSurfaces = new Map<SolidSurfaceBody, PlanetSurfaceRenderer>()
   private recentSolidSurfaces: SolidSurfaceBody[] = []
+  private smallBodies = new Map<BodyId, SmallBodyMeshRenderer>()
+  private recentSmallBodies: BodyId[] = []
+  private cometActivities = new Map<BodyId, CometActivityRenderer>()
+  private moonPlumes = new Map<PlumeBody, MoonPlumeRenderer>()
+  private aurorae = new Map<AuroraBody, AuroraRenderer>()
+  private beltDust!: BeltDustRenderer
+  private ringParticles: RingParticlesRenderer | null = null
+  private dynamicBodies = new Map<string, DynamicSmallBodyEntry>()
+  private selectedDynamicId: string | null = null
+  private dynamicRegolithTex: THREE.DataTexture | null = null
   private terrainHillshade = { value: 1 }
   private venusHillshade = { value: 0 }
   private titanHillshade = { value: 0 }
@@ -114,10 +148,29 @@ export class ExplorerScene {
   private onPilotStatus?: (body: 'earth' | 'moon', metrics: RegionalMetrics) => void
   private pilotAltitude: { direction: THREE.Vector3; altitude: number; until: number } | null = null
   private lastAltitudeMeters = 0
-  private hitGround = (ray: THREE.Ray) => this.giantHit(ray) ?? this.regional.get(this.selected as 'earth' | 'moon')?.hitGround(ray)
-    ?? this.terrain.get(this.selected as TerrainBody)?.hitGround(ray) ?? null
-  private groundRadius = (position: THREE.Vector3) => this.giantRadius(this.selected, position) ?? this.regional.get(this.selected as 'earth' | 'moon')?.cameraSurfaceRadius(position)
-    ?? this.terrain.get(this.selected as TerrainBody)?.cameraSurfaceRadius(position) ?? radiusAu(this.selected)
+  private hitGround = (ray: THREE.Ray) => {
+    if (this.selectedDynamicId) {
+      const dyn = this.dynamicBodies.get(this.selectedDynamicId)
+      return dyn?.childMesh ? raycastSmallBodyMesh(dyn.childMesh, ray, dyn.bvh ?? undefined) : null
+    }
+    return this.giantHit(ray) ?? this.smallBodies.get(this.selected)?.hitGround(ray)
+      ?? this.regional.get(this.selected as 'earth' | 'moon')?.hitGround(ray)
+      ?? this.terrain.get(this.selected as TerrainBody)?.hitGround(ray) ?? null
+  }
+  private groundRadius = (position: THREE.Vector3) => {
+    if (this.selectedDynamicId) {
+      const dyn = this.dynamicBodies.get(this.selectedDynamicId)
+      if (!dyn) return radiusAu(this.selected)
+      const baseR = dyn.body.radiusKm / AU_KM
+      return dyn.childMesh
+        ? radialSmallBodyRadius(dyn.childMesh, dyn.mesh.position, position, dyn.maxRadiusAu, baseR, dyn.bvh ?? undefined)
+        : dyn.maxRadiusAu
+    }
+    return this.giantRadius(this.selected, position)
+      ?? this.smallBodies.get(this.selected)?.cameraSurfaceRadius(position)
+      ?? this.regional.get(this.selected as 'earth' | 'moon')?.cameraSurfaceRadius(position)
+      ?? this.terrain.get(this.selected as TerrainBody)?.cameraSurfaceRadius(position) ?? radiusAu(this.selected)
+  }
   private giantRadius(id: BodyId, position: THREE.Vector3) {
     if (!isGiantBody(id)) return undefined
     const body = this.bodies.get(id)!
@@ -181,7 +234,7 @@ export class ExplorerScene {
       if (isSolidSurfaceBody(id)) {
         const surface = new PlanetSurfaceRenderer(id, this.bodies.get(id)!, this.surfaces.get(id)!,
           this.renderer, terrainUrl, id === 'venus' ? this.venusHillshade : id === 'titan' ? this.titanHillshade : this.terrainHillshade, onTerrainStatus, onColorStatus,
-          id === 'mars' || id === 'venus' || id === 'titan' ? this.renderPipeline.atmospheres[id].lighting : undefined,
+          isAtmosphereBody(id) ? this.renderPipeline.atmospheres[id].lighting : undefined,
           this.planetaryLights.get(id), () => makeTexture(id))
         this.planetSurfaces.set(id, surface)
         this.terrain.set(id, surface.terrain)
@@ -189,6 +242,30 @@ export class ExplorerScene {
         this.terrain.set(id, new GlobeTerrainLayer(this.bodies.get(id)!, onTerrainStatus,
           terrainUrl, undefined, id, undefined, this.terrainHillshade))
       }
+    }
+    for (const id of bodyOrder) {
+      if (isSmallBodyMesh(id)) {
+        this.smallBodies.set(id, new SmallBodyMeshRenderer(
+          smallBodyProfiles[id]!, this.bodies.get(id)!, this.renderer, this.planetaryLights.get(id),
+        ))
+      }
+      if (isActiveComet(id)) {
+        const comet = new CometActivityRenderer(cometProfiles[id]!, radiusAu(id))
+        this.scene.add(comet.group)
+        this.cometActivities.set(id, comet)
+      }
+      if (isPlumeBody(id)) {
+        this.moonPlumes.set(id, new MoonPlumeRenderer(id, this.bodies.get(id)!))
+      }
+      if (isAuroraBody(id)) {
+        this.aurorae.set(id, new AuroraRenderer(id, this.bodies.get(id)!))
+      }
+    }
+    this.beltDust = new BeltDustRenderer()
+    this.scene.add(this.beltDust.points)
+    if (RING_PARTICLES_ENABLED) {
+      this.ringParticles = new RingParticlesRenderer()
+      this.scene.add(this.ringParticles.mesh)
     }
     this.earthSurface = new EarthSurfaceRenderer(this.bodies.get('earth')!, this.surfaces.get('earth')!, this.renderer, this.renderPipeline.atmosphere.lighting, this.planetaryLights.get('earth'))
     this.regional.set('earth', this.earthSurface.terrain)
@@ -280,12 +357,19 @@ export class ExplorerScene {
   }
 
   private createOrbits() {
-    for (const id of planetOrder) {
+    const heliocentricBodies = bodyOrder.filter(id => id !== 'sun' && !satelliteParents[id])
+    for (const id of heliocentricBodies) {
       const points = orbitPathAt(id, this.date).map(p => new THREE.Vector3(p.x, p.y, p.z))
       const geometry = new THREE.BufferGeometry().setFromPoints(points)
-      const orbit = new THREE.LineLoop(geometry, new THREE.LineBasicMaterial({ color: id === 'earth' ? '#6b9fc2' : '#668092', transparent: true, opacity: id === 'earth' ? .37 : .21, depthWrite: false }))
+      const isPlanet = bodyRegistry[id].category === 'planet'
+      const isProminent = Boolean(bodyRegistry[id].prominent)
+      const hyperbolic = isHyperbolicBody(id)
+      const color = id === 'earth' ? '#6b9fc2' : hyperbolic ? '#8ea8ff' : isPlanet ? '#668092' : '#7b8794'
+      const opacity = id === 'earth' ? .37 : hyperbolic ? .28 : isPlanet ? .21 : isProminent ? .24 : .13
+      const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity, depthWrite: false })
+      const orbit = hyperbolic ? new THREE.Line(geometry, mat) : new THREE.LineLoop(geometry, mat)
       orbit.userData.bodyId = id
-      orbit.userData.orbitGroup = bodyRegistry[id].category === 'planet' ? 'planets' : 'smallBodies'
+      orbit.userData.orbitGroup = isPlanet ? 'planets' : 'smallBodies'
       this.scene.add(orbit)
       this.orbits.push(orbit)
       this.planetOrbits.set(id, orbit)
@@ -307,8 +391,14 @@ export class ExplorerScene {
   private applyOrbitVisibility() {
     for (const orbit of this.orbits) {
       const group = orbit.userData.orbitGroup as keyof OrbitFilter | undefined
-      const selectedOrbit = orbit.userData.bodyId === this.selected
+      const selectedOrbit = !this.selectedDynamicId && orbit.userData.bodyId === this.selected
       orbit.visible = this.showOrbits && (selectedOrbit || !group || this.orbitFilter[group])
+    }
+    for (const [id, entry] of this.dynamicBodies) {
+      const isSelected = id === this.selectedDynamicId
+      entry.orbit.visible = this.showOrbits && (isSelected || entry.pinned)
+      const mat = entry.orbit.material as THREE.LineBasicMaterial
+      mat.opacity = isSelected ? 0.58 : 0.28
     }
   }
 
@@ -328,8 +418,7 @@ export class ExplorerScene {
 
   private updatePlanetOrbits() {
     if (Math.abs(this.date.getTime() - this.planetOrbitDate) < 30 * DAY_MS) return
-    for (const id of planetOrder) {
-      const orbit = this.planetOrbits.get(id)!
+    for (const [id, orbit] of this.planetOrbits) {
       const points = orbitPathAt(id, this.date).map(p => new THREE.Vector3(p.x, p.y, p.z))
       orbit.geometry.dispose()
       orbit.geometry = new THREE.BufferGeometry().setFromPoints(points)
@@ -339,8 +428,15 @@ export class ExplorerScene {
 
   setDate(date: Date) {
     this.date = date
-    this.origin.copy(vector(this.selected, date))
+    const dyn = this.selectedDynamicId ? this.dynamicBodies.get(this.selectedDynamicId) : undefined
+    if (dyn) {
+      const p = catalogBodyPosition(dyn.body, date)
+      this.origin.set(p.x, p.y, p.z)
+    } else {
+      this.origin.copy(vector(this.selected, date))
+    }
     this.updateBodyOrientations()
+    for (const entry of this.dynamicBodies.values()) this.orientDynamicBody(entry)
     this.updatePlanetOrbits()
     this.updateMoonOrbit()
   }
@@ -358,9 +454,22 @@ export class ExplorerScene {
       if (victim !== this.selected) this.planetSurfaces.get(victim)?.evict()
     }
   }
+  private touchSmallBody(id: BodyId) {
+    const renderer = this.smallBodies.get(id)
+    if (!renderer) return
+    renderer.ensureLoaded()
+    const idx = this.recentSmallBodies.indexOf(id)
+    if (idx >= 0) this.recentSmallBodies.splice(idx, 1)
+    this.recentSmallBodies.unshift(id)
+    while (this.recentSmallBodies.length > MAX_RESIDENT_SMALL_BODIES) {
+      const victim = this.recentSmallBodies.pop()!
+      if (victim !== this.selected && parentOf(victim) !== this.selected) this.smallBodies.get(victim)?.evict()
+    }
+  }
   setTerrain(enabled: boolean, body?: BodyId) { this.terrain.forEach((layer, id) => { if (!body || id === body) layer.setEnabled(enabled) }); this.regional.forEach((layer, id) => { if (!body || id === body) layer.setEnabled(enabled) }) }
   setTerrainExaggeration(value: number, body?: BodyId) { this.terrain.forEach((layer, id) => { if (!body || id === body) layer.setExaggeration(value) }); this.regional.forEach((layer, id) => { if (!body || id === body) layer.setExaggeration(value) }) }
   setTerrainHillshade(enabled: boolean) { this.terrainHillshade.value = enabled ? 1 : 0 }
+  setBelts(visible: boolean) { this.beltDust.setEnabled(visible) }
   setAtmosphereVisible(body: AtmosphereBody, visible: boolean) {
     this.renderPipeline.atmospheres[body].enabled = visible
     if (body === 'venus') this.venusHillshade.value = visible ? 0 : 1
@@ -414,14 +523,153 @@ export class ExplorerScene {
       renderer: { calls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles, textures: this.renderer.info.memory.textures, geometries: this.renderer.info.memory.geometries, programs: this.renderer.info.programs?.length ?? 0 } }
   }
 
+  private pruneUnpinnedDynamicBodies(keepId?: string) {
+    for (const [id, entry] of [...this.dynamicBodies]) {
+      if (id !== keepId && !entry.pinned) this.removeCatalogBody(id)
+    }
+  }
+
+  private orientDynamicBody(entry: DynamicSmallBodyEntry) {
+    const tilt = 23.43928 * DEG
+    const toScene = (v: THREE.Vector3) => new THREE.Vector3(
+      v.x,
+      -Math.sin(tilt) * v.y + Math.cos(tilt) * v.z,
+      -Math.cos(tilt) * v.y - Math.sin(tilt) * v.z,
+    )
+    const d = julianDate(this.date) - 2451545
+    const ra = entry.spin.ra * DEG
+    const dec = entry.spin.dec * DEG
+    const w = ((entry.spin.w0 + entry.spin.rateDegPerDay * d) % 360) * DEG
+    const poleEq = new THREE.Vector3(Math.cos(dec) * Math.cos(ra), Math.cos(dec) * Math.sin(ra), Math.sin(dec))
+    const meridianEq = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 0, 1), poleEq).normalize().applyAxisAngle(poleEq, w)
+    const prime = toScene(meridianEq).normalize()
+    const pole = toScene(poleEq).normalize()
+    const eastBasis = new THREE.Vector3().crossVectors(prime, pole).normalize()
+    entry.mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(prime, pole, eastBasis))
+  }
+
+  /** Dynamically spawn (or reuse) a search-on-demand catalog asteroid, draw its
+   * heliocentric orbit, build its deterministic 3D mesh off-thread, and focus it. */
+  focusCatalogBody(body: CatalogSmallBody) {
+    this.pilotAltitude = null
+    this.pruneUnpinnedDynamicBodies(body.id)
+    let entry = this.dynamicBodies.get(body.id)
+    const baseRadiusAu = body.radiusKm / AU_KM
+    if (!entry) {
+      const placeholder = new THREE.Mesh(
+        new THREE.SphereGeometry(baseRadiusAu, 32, 24),
+        new THREE.MeshStandardMaterial({ color: body.color, roughness: 0.94, metalness: 0 }),
+      )
+      placeholder.userData.dynamicId = body.id
+      this.scene.add(placeholder)
+
+      const orbitDef = catalogBodyOrbitPoints(body, this.date)
+      const pts = orbitDef.points.map(p => new THREE.Vector3(p.x, p.y, p.z))
+      const orbit = new THREE.LineLoop(
+        new THREE.BufferGeometry().setFromPoints(pts),
+        new THREE.LineBasicMaterial({
+          color: body.isMinorMoon ? '#9cd0e6' : '#6fd3d8',
+          transparent: true,
+          opacity: 0.58,
+          depthWrite: false,
+        }),
+      )
+      this.scene.add(orbit)
+
+      entry = {
+        body,
+        mesh: placeholder,
+        childMesh: null,
+        bvh: null,
+        orbit,
+        pinned: false,
+        maxRadiusAu: baseRadiusAu * 1.45,
+        archetype: previewArchetype(body),
+        spin: catalogSpinState(body),
+      }
+      this.dynamicBodies.set(body.id, entry)
+      this.orientDynamicBody(entry)
+
+      const targetEntry = entry
+      buildProceduralAsteroidMesh(body).then(built => {
+        if (this.disposed || this.dynamicBodies.get(body.id) !== targetEntry) {
+          built.geometry.dispose()
+          return
+        }
+        if (!this.dynamicRegolithTex) this.dynamicRegolithTex = acquireRegolithTexture()
+        const mat = new THREE.MeshStandardMaterial({
+          color: body.color,
+          vertexColors: true,
+          roughness: 0.94,
+          metalness: 0,
+        })
+        configureSmallBodyMaterial(mat, this.dynamicRegolithTex, 0.78, body.visibilityLift)
+        const child = new THREE.Mesh(built.geometry, mat)
+        child.scale.setScalar(baseRadiusAu)
+        child.castShadow = true
+        child.receiveShadow = true
+        child.userData.dynamicId = body.id
+        targetEntry.bvh = new MeshBvh(built.geometry)
+        targetEntry.maxRadiusAu = baseRadiusAu * built.maxRadiusUnits
+        targetEntry.archetype = built.archetype
+        ;(targetEntry.mesh.material as THREE.Material).visible = false
+        targetEntry.mesh.add(child)
+        targetEntry.childMesh = child
+      })
+    }
+
+    this.selectedDynamicId = body.id
+    this.recenterControls(entry.maxRadiusAu)
+    this.applyOrbitVisibility()
+    const pos = catalogBodyPosition(body, this.date)
+    const targetVec = new THREE.Vector3(pos.x, pos.y, pos.z)
+    this.origin.copy(targetVec)
+    const towardSun = vector('sun', this.date).sub(targetVec).normalize()
+    const current = this.camera.position.clone().sub(this.controls.target).normalize()
+    const tangent = current.addScaledVector(towardSun, -current.dot(towardSun))
+    if (tangent.lengthSq() < 1e-6) tangent.set(0, 1, 0)
+    this.focusDirection = tangent.normalize().multiplyScalar(Math.sqrt(1 - .3 * .3)).addScaledVector(towardSun, .3)
+    this.focusDistance = entry.maxRadiusAu * 5.2
+  }
+
+  setCatalogBodyPinned(id: string, pinned: boolean) {
+    const entry = this.dynamicBodies.get(id)
+    if (!entry) return
+    entry.pinned = pinned
+    if (!pinned && this.selectedDynamicId !== id) this.removeCatalogBody(id)
+    else this.applyOrbitVisibility()
+  }
+
+  removeCatalogBody(id: string) {
+    const entry = this.dynamicBodies.get(id)
+    if (!entry) return
+    this.dynamicBodies.delete(id)
+    if (this.selectedDynamicId === id) this.selectedDynamicId = null
+    this.scene.remove(entry.mesh)
+    this.scene.remove(entry.orbit)
+    entry.mesh.geometry.dispose()
+    ;(entry.mesh.material as THREE.Material).dispose()
+    if (entry.childMesh) {
+      entry.childMesh.geometry.dispose()
+      ;(entry.childMesh.material as THREE.Material).dispose()
+    }
+    entry.orbit.geometry.dispose()
+    ;(entry.orbit.material as THREE.Material).dispose()
+  }
+
   focus(id: BodyId) {
     this.pilotAltitude = null
-    this.recenterControls(isGiantBody(id) ? (giantPlanetProfiles[id].equatorialKm + 20) / AU_KM : radiusAu(id))
+    this.selectedDynamicId = null
+    this.pruneUnpinnedDynamicBodies()
+    const focusRadius = isGiantBody(id)
+      ? (giantPlanetProfiles[id].equatorialKm + 20) / AU_KM
+      : this.smallBodies.get(id)?.maxRadiusAu ?? radiusAu(id)
+    this.recenterControls(focusRadius)
     this.selected = id
     this.applyOrbitVisibility()
     this.origin.copy(vector(id, this.date))
     this.focusDirection = null
-    if (id === 'earth' || (!!satelliteParents[id] && id !== 'moon') || isGiantBody(id)) {
+    if (id === 'earth' || (!!satelliteParents[id] && id !== 'moon') || isGiantBody(id) || bodyRegistry[id].category === 'dwarf-planet' || bodyRegistry[id].category === 'asteroid' || bodyRegistry[id].category === 'comet') {
       // Show the illuminated hemisphere and terminator on initial focus.
       const towardSun = vector('sun', this.date).sub(vector(id, this.date)).normalize()
       const current = this.camera.position.clone().sub(this.controls.target).normalize()
@@ -429,11 +677,13 @@ export class ExplorerScene {
       if (tangent.lengthSq() < 1e-6) tangent.set(0, 1, 0)
       this.focusDirection = tangent.normalize().multiplyScalar(Math.sqrt(1 - .3 * .3)).addScaledVector(towardSun, .3)
     }
-    const r = radiusAu(id)
-    this.focusDistance = id === 'sun' ? .05 : satelliteParents[id] ? r * 7 : r * 9
+    const r = this.smallBodies.get(id)?.maxRadiusAu ?? radiusAu(id)
+    this.focusDistance = id === 'sun' ? .05 : this.smallBodies.has(id) ? r * 5.2 : satelliteParents[id] ? r * 7 : r * 9
   }
 
   overview() {
+    this.selectedDynamicId = null
+    this.pruneUnpinnedDynamicBodies()
     this.recenterControls(radiusAu('sun'))
     this.selected = 'sun'
     this.applyOrbitVisibility()
@@ -446,10 +696,11 @@ export class ExplorerScene {
     this.camera.up.set(0, 1, 0)
     this.camera.position.sub(this.controls.target)
     this.controls.target.set(0, 0, 0)
-    this.controls.minDistance = radius + SURFACE_CLEARANCE
+    const pad = surfaceClearanceFor(radius)
+    this.controls.minDistance = radius + pad
     // Switching from a small moon close-up to a larger body must start outside
     // that body without the collision correction translating the focus target.
-    const clearance = radius + SURFACE_CLEARANCE
+    const clearance = radius + pad
     if (this.camera.position.length() < clearance) {
       if (this.camera.position.lengthSq() === 0) this.camera.position.set(0, 0, 1)
       this.camera.position.setLength(clearance)
@@ -468,11 +719,23 @@ export class ExplorerScene {
     this.frame = requestAnimationFrame(this.tick)
     const deltaSeconds = this.previousFrameTime === null ? 1 / 60 : Math.min(.1, Math.max(0, (timestamp - this.previousFrameTime) / 1000))
     this.previousFrameTime = timestamp
-    const target = vector(this.selected, this.date)
+    const selectedDyn = this.selectedDynamicId ? this.dynamicBodies.get(this.selectedDynamicId) : undefined
+    const target = selectedDyn
+      ? (() => { const p = catalogBodyPosition(selectedDyn.body, this.date); return new THREE.Vector3(p.x, p.y, p.z) })()
+      : vector(this.selected, this.date)
     this.origin.copy(target)
     for (const id of bodyOrder) {
       const mesh = this.bodies.get(id)!
       mesh.position.copy(vector(id, this.date)).sub(this.origin)
+    }
+    for (const entry of this.dynamicBodies.values()) {
+      const p = catalogBodyPosition(entry.body, this.date)
+      entry.mesh.position.set(p.x, p.y, p.z).sub(this.origin)
+      if (entry.body.parentId) {
+        entry.orbit.position.copy(vector(entry.body.parentId, this.date)).sub(this.origin)
+      } else {
+        entry.orbit.position.copy(this.origin).negate()
+      }
     }
     for (const [id, lightState] of this.planetaryLights) {
       updatePlanetaryLighting(id, lightState, this.bodies)
@@ -480,12 +743,35 @@ export class ExplorerScene {
     for (const orbit of this.orbits) {
       orbit.position.copy(orbit.userData.parent ? vector(orbit.userData.parent, this.date) : new THREE.Vector3()).sub(this.origin)
     }
-    this.sunLight.position.copy(this.bodies.get('sun')!.position)
+    const sunPos = this.bodies.get('sun')!.position
+    this.sunLight.position.copy(sunPos)
+    for (const [id, comet] of this.cometActivities) {
+      if (!this.orbitFilter.smallBodies && (selectedDyn || this.selected !== id)) {
+        comet.group.visible = false
+        continue
+      }
+      const v = heliocentricVelocityAt(id, this.date)
+      comet.update(this.bodies.get(id)!.position, sunPos, new THREE.Vector3(v.x, v.y, v.z), this.camera)
+    }
+    const plumeTimeSec = timestamp / 1000
+    for (const plume of this.moonPlumes.values()) {
+      plume.update(sunPos, this.camera, plumeTimeSec)
+    }
+    for (const aurora of this.aurorae.values()) {
+      aurora.update(sunPos, this.camera, plumeTimeSec)
+    }
+    this.beltDust.update(
+      this.date,
+      this.origin,
+      this.camera.position.length(),
+      !selectedDyn && this.selected === 'sun',
+      this.renderer.getPixelRatio(),
+    )
     if (this.focusDistance !== null) {
       const offset = this.camera.position.clone().sub(this.controls.target)
       const distance = offset.length()
       const blend = 1 - Math.pow(.935, deltaSeconds * 60)
-      const next = Math.exp(THREE.MathUtils.lerp(Math.log(Math.max(distance, 1e-8)), Math.log(this.focusDistance), blend))
+      const next = Math.exp(THREE.MathUtils.lerp(Math.log(Math.max(distance, 1e-13)), Math.log(this.focusDistance), blend))
       if (this.focusDirection) offset.normalize().lerp(this.focusDirection, 1 - Math.pow(.955, deltaSeconds * 60)).normalize()
       this.camera.position.copy(this.controls.target).add(offset.setLength(next))
       this.camera.lookAt(this.controls.target)
@@ -495,16 +781,26 @@ export class ExplorerScene {
       }
     }
     this.controls.target.set(0, 0, 0)
-    const selectedBody = this.bodies.get(this.selected)!
-    this.controls.setBody({ id: this.selected, center: selectedBody.position,
-      rotation: selectedBody.quaternion, radius: this.giantRadius(this.selected, this.camera.position) ?? radiusAu(this.selected),
-      ellipsoid: isGiantBody(this.selected) ? new THREE.Vector3(giantPlanetProfiles[this.selected].equatorialKm,
+    const selectedBody = selectedDyn ? selectedDyn.mesh : this.bodies.get(this.selected)!
+    const selectedNominalRadius = selectedDyn
+      ? selectedDyn.body.radiusKm / AU_KM
+      : (this.giantRadius(this.selected, this.camera.position) ?? radiusAu(this.selected))
+    this.controls.setBody({ id: selectedDyn ? selectedDyn.body.id : this.selected, center: selectedBody.position,
+      rotation: selectedBody.quaternion, radius: selectedNominalRadius,
+      clearance: surfaceClearanceFor(selectedNominalRadius),
+      ellipsoid: !selectedDyn && isGiantBody(this.selected) ? new THREE.Vector3(giantPlanetProfiles[this.selected].equatorialKm,
         giantPlanetProfiles[this.selected].polarKm, giantPlanetProfiles[this.selected].equatorialKm).divideScalar(AU_KM) : undefined }, this.focusDistance === null)
+    if (!selectedDyn && this.smallBodies.has(this.selected)) this.touchSmallBody(this.selected)
+    for (const [id, sb] of this.smallBodies) {
+      if (!selectedDyn && id === this.selected) continue
+      const mesh = this.bodies.get(id)!
+      if (mesh.position.distanceTo(this.camera.position) < sb.maxRadiusAu * 60) this.touchSmallBody(id)
+    }
     const now = performance.now(), viewportHeight = this.container.clientHeight * this.renderer.getPixelRatio()
     for (const [id, layer] of this.terrain) {
-      layer.update(this.camera, viewportHeight, now, this.surfaceSelected(id))
+      layer.update(this.camera, viewportHeight, now, !selectedDyn && this.surfaceSelected(id))
     }
-    for (const [id, layer] of this.regional) layer.update(this.camera, viewportHeight, now, this.selected === id)
+    for (const [id, layer] of this.regional) layer.update(this.camera, viewportHeight, now, !selectedDyn && this.selected === id)
     if (this.pilotAltitude) {
       if (now > this.pilotAltitude.until) this.pilotAltitude = null
       else {
@@ -520,19 +816,31 @@ export class ExplorerScene {
     const collisionSurfaces = bodyOrder.map(id => {
       const center = this.bodies.get(id)!.position
       const baseRadius = radiusAu(id)
+      const sb = this.smallBodies.get(id)
+      const checkRadius = sb ? sb.maxRadiusAu : baseRadius
       // Distant bodies never need per-frame terrain surface sampling or raycasts.
-      if (id !== this.selected && center.distanceToSquared(this.camera.position) > (baseRadius * 5) ** 2) {
-        return { center, radius: baseRadius }
+      if ((selectedDyn || id !== this.selected) && center.distanceToSquared(this.camera.position) > (checkRadius * 5) ** 2) {
+        return { center, radius: checkRadius, clearance: surfaceClearanceFor(baseRadius) }
       }
-      return {
-        center,
-        radius: this.giantRadius(id, this.camera.position) ?? this.regional.get(id as 'earth' | 'moon')?.cameraSurfaceRadius(this.camera.position)
-          ?? this.terrain.get(id as TerrainBody)?.cameraSurfaceRadius(this.camera.position) ?? baseRadius,
-      }
+      const radius = this.giantRadius(id, this.camera.position)
+        ?? sb?.cameraSurfaceRadius(this.camera.position)
+        ?? this.regional.get(id as 'earth' | 'moon')?.cameraSurfaceRadius(this.camera.position)
+        ?? this.terrain.get(id as TerrainBody)?.cameraSurfaceRadius(this.camera.position)
+        ?? baseRadius
+      return { center, radius, clearance: surfaceClearanceFor(baseRadius) }
     })
-    const selectedSurface = collisionSurfaces[bodyOrder.indexOf(this.selected)]
-    this.controls.minDistance = selectedSurface.radius + SURFACE_CLEARANCE
-    const near = constrainCamera(
+    let selectedSurface = collisionSurfaces[bodyOrder.indexOf(this.selected)]
+    for (const entry of this.dynamicBodies.values()) {
+      const baseR = entry.body.radiusKm / AU_KM
+      const radius = entry.childMesh && (entry === selectedDyn || entry.mesh.position.distanceToSquared(this.camera.position) <= (entry.maxRadiusAu * 5) ** 2)
+        ? radialSmallBodyRadius(entry.childMesh, entry.mesh.position, this.camera.position, entry.maxRadiusAu, baseR, entry.bvh ?? undefined)
+        : entry.maxRadiusAu
+      const surf = { center: entry.mesh.position, radius, clearance: surfaceClearanceFor(baseR) }
+      collisionSurfaces.push(surf)
+      if (entry === selectedDyn) selectedSurface = surf
+    }
+    this.controls.minDistance = selectedSurface.radius + (selectedSurface.clearance ?? SURFACE_CLEARANCE)
+    const constrainNear = constrainCamera(
       this.camera.position,
       this.controls.target,
       // Orbit motion follows an arc; its straight chord can cut through the
@@ -543,6 +851,9 @@ export class ExplorerScene {
     // A collision with another body must not move the selected body's pivot.
     this.controls.target.set(0, 0, 0)
     this.lastAltitudeMeters = (this.camera.position.distanceTo(selectedBody.position) - selectedSurface.radius) * 149_597_870_700
+    this.ringParticles?.update(this.camera, sunPos, this.bodies, plumeTimeSec)
+    const ringNear = this.ringParticles?.recommendedNearAu ?? null
+    const near = ringNear !== null ? Math.min(constrainNear, ringNear) : constrainNear
     if (Math.abs(near - this.camera.near) > this.camera.near * .01) {
       this.camera.near = near
       this.camera.updateProjectionMatrix()
@@ -556,13 +867,30 @@ export class ExplorerScene {
       if (active) this.touchSolidSurface(id)
       surface.update(this.camera, viewportHeight, now, active)
     })
-    const closeTerrain = this.selected === 'moon' ? !!this.terrain.get('moon')?.active
-      : !!this.regional.get(this.selected as 'earth' | 'moon')?.metrics().ready
-    const shadowWeight = closeTerrain && (this.bodyTerrainShadows.get(this.selected) ?? this.terrainShadows) ? 1 - THREE.MathUtils.smoothstep(this.lastAltitudeMeters, 30000, 50000) : 0
+    const closeTerrain = !selectedDyn && (this.selected === 'moon' ? !!this.terrain.get('moon')?.active
+      : !!this.regional.get(this.selected as 'earth' | 'moon')?.metrics().ready)
+    const terrainShadowWeight = closeTerrain && (this.bodyTerrainShadows.get(this.selected) ?? this.terrainShadows) ? 1 - THREE.MathUtils.smoothstep(this.lastAltitudeMeters, 30000, 50000) : 0
+    const focusedSmallBody = selectedDyn
+      ? (selectedDyn.childMesh ? { center: selectedDyn.mesh.position, maxRadiusAu: selectedDyn.maxRadiusAu } : null)
+      : (() => {
+          const sb = this.smallBodies.get(this.selected)
+          return sb ? { center: selectedBody.position, maxRadiusAu: sb.maxRadiusAu } : null
+        })()
+    const smallBodyShadowWeight = focusedSmallBody
+      ? 1 - THREE.MathUtils.smoothstep(
+          this.camera.position.distanceTo(focusedSmallBody.center),
+          focusedSmallBody.maxRadiusAu * 12,
+          focusedSmallBody.maxRadiusAu * 20,
+        )
+      : 0
+    const shadowWeight = Math.max(terrainShadowWeight, smallBodyShadowWeight)
     this.terrainSun.castShadow = shadowWeight > 0
     this.terrainSun.intensity = 3 * shadowWeight
     this.sunLight.intensity = 3 * (1 - shadowWeight)
-    if (shadowWeight > 0) {
+    if (smallBodyShadowWeight > 0 && focusedSmallBody) {
+      const sunlight = this.sunLight.position.clone().sub(focusedSmallBody.center).normalize()
+      fitSmallBodyShadow(this.terrainSun, focusedSmallBody.center, focusedSmallBody.maxRadiusAu, sunlight)
+    } else if (terrainShadowWeight > 0) {
       const inward = selectedBody.position.clone().sub(this.camera.position).normalize()
       const ground = this.hitGround(new THREE.Ray(this.camera.position.clone(), inward))
         ?? this.camera.position.clone().addScaledVector(inward, Math.max(100, this.lastAltitudeMeters) / 149_597_870_700)
@@ -578,29 +906,47 @@ export class ExplorerScene {
       regionalStatus.forEach(([id, metrics]) => this.onPilotStatus?.(id, metrics))
     }
     const width = this.container.clientWidth, height = this.container.clientHeight
-    const markers = bodyOrder.map(id => {
+    const markers: ScreenMarker[] = bodyOrder.map(id => {
       const mesh = this.bodies.get(id)!
       const projected = mesh.position.clone().project(this.camera)
       const distance = this.camera.position.distanceTo(mesh.position)
       const projectedRadius = radiusAu(id) * height / (2 * Math.tan(this.camera.fov * DEG / 2) * Math.max(distance, 1e-12))
       // Once the selected globe is visible, its center label must not intercept
       // drags intended to rotate it. Tiny overview bodies keep their labels.
-      const closeSelected = id === this.selected && projectedRadius > 12
-      return { id, x: (projected.x * .5 + .5) * width, y: (-projected.y * .5 + .5) * height, visible: !closeSelected && projected.z > -1 && projected.z < 1 && projected.x > -1.2 && projected.x < 1.2 && projected.y > -1.2 && projected.y < 1.2 }
+      const closeSelected = !selectedDyn && id === this.selected && projectedRadius > 12
+      const cat = bodyRegistry[id].category
+      const isSmallBody = cat === 'dwarf-planet' || cat === 'asteroid' || cat === 'comet'
+      const smallBodyVisible = !isSmallBody || (!selectedDyn && id === this.selected) || this.orbitFilter.smallBodies
+      return { id, x: (projected.x * .5 + .5) * width, y: (-projected.y * .5 + .5) * height, visible: smallBodyVisible && !closeSelected && projected.z > -1 && projected.z < 1 && projected.x > -1.2 && projected.x < 1.2 && projected.y > -1.2 && projected.y < 1.2 }
     })
     for (const id of satelliteOrder) {
       const parent = parentOf(id), parentMarker = markers.find(marker => marker.id === parent)!
       const marker = markers.find(marker => marker.id === id)!
       const separation = Math.hypot(marker.x - parentMarker.x, marker.y - parentMarker.y)
       const distance = this.camera.position.distanceTo(this.bodies.get(parent)!.position)
-      marker.visible &&= this.selected === id || (distance < (parent === 'earth' ? .08 : .025) && separation >= 28)
+      marker.visible &&= (!selectedDyn && this.selected === id) || (distance < (parent === 'earth' ? .08 : .025) && separation >= 28)
+    }
+    for (const [id, entry] of this.dynamicBodies) {
+      const projected = entry.mesh.position.clone().project(this.camera)
+      const distance = this.camera.position.distanceTo(entry.mesh.position)
+      const projectedRadius = entry.maxRadiusAu * height / (2 * Math.tan(this.camera.fov * DEG / 2) * Math.max(distance, 1e-12))
+      const closeSelected = id === this.selectedDynamicId && projectedRadius > 12
+      markers.push({
+        id,
+        label: entry.body.label,
+        color: entry.body.color,
+        isCatalog: true,
+        x: (projected.x * .5 + .5) * width,
+        y: (-projected.y * .5 + .5) * height,
+        visible: !closeSelected && projected.z > -1 && projected.z < 1 && projected.x > -1.2 && projected.x < 1.2 && projected.y > -1.2 && projected.y < 1.2,
+      })
     }
     this.onMarkers(markers)
   }
 
   private renderFrame() {
     this.sky.syncCamera(this.camera)
-    this.renderPipeline.render(this.scene, this.camera, (['earth', 'mars', 'venus', 'titan'] as const).map(id => ({
+    this.renderPipeline.render(this.scene, this.camera, atmosphereBodyOrder.filter(id => this.bodies.has(id)).map(id => ({
       id, date: this.date, body: this.bodies.get(id)!, sun: this.bodies.get('sun')!.position, solarColor: this.sunLight.color,
       stars: this.sky,
     })), this.date, this.bodies)
@@ -619,7 +965,18 @@ export class ExplorerScene {
 
   dispose() {
     this.disposed = true
+    for (const id of [...this.dynamicBodies.keys()]) this.removeCatalogBody(id)
+    if (this.dynamicRegolithTex) {
+      releaseRegolithTexture()
+      this.dynamicRegolithTex = null
+    }
     this.planetSurfaces.forEach(surface => surface.dispose())
+    this.smallBodies.forEach(sb => sb.dispose())
+    this.cometActivities.forEach(comet => { this.scene.remove(comet.group); comet.dispose() })
+    this.moonPlumes.forEach(plume => plume.dispose())
+    this.aurorae.forEach(aurora => aurora.dispose())
+    this.beltDust.dispose()
+    this.ringParticles?.dispose()
     this.earthSurface.dispose()
     cancelAnimationFrame(this.frame)
     this.resizeObserver.disconnect()

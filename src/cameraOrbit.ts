@@ -1,8 +1,8 @@
 import * as THREE from 'three'
 import { rayEllipsoidInterval } from './atmosphereMath.ts'
-import { SURFACE_CLEARANCE } from './cameraSafety.ts'
+import { SURFACE_CLEARANCE, surfaceClearanceFor } from './cameraSafety.ts'
 
-export type CameraBody = { id: string; center: THREE.Vector3; rotation: THREE.Quaternion; radius: number; ellipsoid?: THREE.Vector3 }
+export type CameraBody = { id: string; center: THREE.Vector3; rotation: THREE.Quaternion; radius: number; ellipsoid?: THREE.Vector3; clearance?: number }
 const ZOOM_RESPONSE_SECONDS = .14
 
 /** Body-centered orbital navigation blending into ground-anchored controls. */
@@ -75,12 +75,17 @@ export class BodyCameraControls {
     else if (this.close && altitude >= .8) this.close = false
   }
 
+  private clearance() {
+    return this.body.clearance ?? surfaceClearanceFor(this.body.radius)
+  }
+
   update(deltaSeconds = 1 / 60) {
     if (!this.enabled) this.zoomTarget = null
+    const clearance = this.clearance()
     if (this.zoomTarget !== null) {
       const ground = this.surfaceRadius(this.camera.position)
-      const height = Math.max(SURFACE_CLEARANCE, this.camera.position.distanceTo(this.target) - ground)
-      this.zoomTarget = THREE.MathUtils.clamp(this.zoomTarget, SURFACE_CLEARANCE, Math.max(SURFACE_CLEARANCE, this.maxDistance - ground))
+      const height = Math.max(clearance, this.camera.position.distanceTo(this.target) - ground)
+      this.zoomTarget = THREE.MathUtils.clamp(this.zoomTarget, clearance, Math.max(clearance, this.maxDistance - ground))
       const remaining = Math.log(this.zoomTarget / height)
       const next = Math.abs(remaining) < 1e-5 ? this.zoomTarget
         : height * Math.exp(remaining * -Math.expm1(-Math.max(0, deltaSeconds) / ZOOM_RESPONSE_SECONDS))
@@ -90,7 +95,7 @@ export class BodyCameraControls {
     const offset = this.camera.position.clone().sub(this.target)
     const distance = offset.length()
     if (distance === 0) offset.set(0, 0, 1)
-    const minimum = this.groundRadius ? this.surfaceRadius(this.camera.position) + SURFACE_CLEARANCE : this.minDistance
+    const minimum = this.groundRadius ? this.surfaceRadius(this.camera.position) + clearance : this.minDistance
     this.camera.position.copy(this.target).add(offset.setLength(THREE.MathUtils.clamp(distance, minimum, this.maxDistance)))
     this.refreshClose(this.body.radius)
     this.refreshNavigation()
@@ -98,25 +103,33 @@ export class BodyCameraControls {
   }
 
   private surfaceRadius(position: THREE.Vector3) {
-    return this.groundRadius?.(position) ?? this.minDistance - SURFACE_CLEARANCE
+    return this.groundRadius?.(position) ?? this.minDistance - this.clearance()
   }
 
   private height() {
-    return Math.max(SURFACE_CLEARANCE, this.camera.position.distanceTo(this.target) - this.surfaceRadius(this.camera.position))
+    return Math.max(this.clearance(), this.camera.position.distanceTo(this.target) - this.surfaceRadius(this.camera.position))
   }
 
   // Sample terrain at the new footprint. For a right drag, move along the
   // existing sightline so the pivot remains fixed at screen center.
   private keepHeight(height: number, pivot?: THREE.Vector3) {
     if (!this.groundRadius || this.surfaceWeight === 0) return
+    const clearance = this.clearance()
     const direction = pivot && this.camera.position.clone().sub(pivot).normalize()
     for (let i = 0; i < 6; i++) {
       const distance = this.surfaceRadius(this.camera.position) + height
-      if (Math.abs(this.camera.position.distanceTo(this.target) - distance) < SURFACE_CLEARANCE * 1e-5) break
+      if (Math.abs(this.camera.position.distanceTo(this.target) - distance) < clearance * 1e-5) break
       if (pivot && direction) this.camera.position.copy(pivot).addScaledVector(direction, this.groundRange(pivot, direction, distance))
       else this.camera.position.sub(this.target).setLength(distance).add(this.target)
     }
     this.camera.updateMatrixWorld()
+  }
+
+  private bodyUp() {
+    const north = new THREE.Vector3(0, 1, 0).applyQuaternion(this.body.rotation)
+    // Retrograde worlds (Pluto, Charon, Uranus) have IAU north pointing below
+    // the ecliptic plane; keep orbital compass aligned with the ecliptic-northern pole.
+    return north.y < -1e-4 ? north.negate() : north
   }
 
   private refreshNavigation() {
@@ -126,7 +139,7 @@ export class BodyCameraControls {
     const weight = this.attachAllowed ? 1 - THREE.MathUtils.smootherstep(altitude, .2, .8) : 0
     if (weight < this.surfaceWeight) {
       const restore = 1 - weight / this.surfaceWeight
-      const north = new THREE.Vector3(0, 1, 0).applyQuaternion(this.body.rotation)
+      const north = this.bodyUp()
       const orbital = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(this.camera.position, this.target, north))
       this.camera.quaternion.slerp(orbital, restore).normalize()
       this.camera.up.set(0, 1, 0).applyQuaternion(this.camera.quaternion)
@@ -179,8 +192,11 @@ export class BodyCameraControls {
 
   private orbitRotation(dx: number, dy: number) {
     const scale = 2 * Math.PI / Math.max(1, this.element.clientHeight)
-    const north = new THREE.Vector3(0, 1, 0).applyQuaternion(this.body.rotation)
-    const yaw = new THREE.Quaternion().setFromAxisAngle(north, -dx * scale)
+    // Orbit around the camera's own screen-up and screen-right axes so dragging
+    // always matches screen directions regardless of axial tilt, retrograde poles,
+    // or inclined orbits (e.g. Pluto, Charon, Uranus, Iapetus).
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion)
+    const yaw = new THREE.Quaternion().setFromAxisAngle(up, -dx * scale)
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion).applyQuaternion(yaw)
     const pitch = new THREE.Quaternion().setFromAxisAngle(right, -dy * scale)
     return pitch.multiply(yaw)
@@ -226,7 +242,8 @@ export class BodyCameraControls {
     const radius = this.body.radius
     const oldDistance = offset.length()
     const surfaceRadius = this.surfaceRadius(this.camera.position)
-    const distance = THREE.MathUtils.clamp(surfaceRadius + (oldDistance - surfaceRadius) * factor, surfaceRadius + SURFACE_CLEARANCE, this.maxDistance)
+    const clearance = this.clearance()
+    const distance = THREE.MathUtils.clamp(surfaceRadius + (oldDistance - surfaceRadius) * factor, surfaceRadius + clearance, this.maxDistance)
     // Blend in as the globe grows to fill the vertical field of view.
     const angularRadius = Math.asin(Math.min(1, radius / oldDistance))
     const weight = fixedPivot ? 1 : this.attachAllowed ? THREE.MathUtils.smootherstep(angularRadius / THREE.MathUtils.degToRad(this.camera.fov / 2), .75, 1) : 0
@@ -254,7 +271,7 @@ export class BodyCameraControls {
       const correction = new THREE.Quaternion().setFromUnitVectors(after.sub(this.target).normalize(), anchor.clone().sub(this.target).normalize())
       this.transform(new THREE.Quaternion().slerp(correction, weight))
     }
-    const height = Math.max(SURFACE_CLEARANCE, distance - surfaceRadius)
+    const height = Math.max(clearance, distance - surfaceRadius)
     this.keepHeight(height, fixedPivot ?? undefined)
     if (anchor && point && weight === 1 && !fixedPivot && this.groundRadius) {
       this.reconcileGrab(height, anchor, point, surfaceZoom)
@@ -297,11 +314,48 @@ export class BodyCameraControls {
     if (this.drag && this.surfaceWeight < 1) this.drag.grab = this.hit(to)
   }
 
+  private lookInPlace(dx: number, dy: number) {
+    const vertical = this.camera.position.clone().sub(this.target).normalize()
+    const nadir = vertical.clone().negate()
+    const forward = this.camera.getWorldDirection(new THREE.Vector3())
+    const angle = Math.acos(THREE.MathUtils.clamp(forward.dot(nadir), -1, 1))
+    const maxAngle = Math.max(angle, 85 * Math.PI / 180)
+    const next = THREE.MathUtils.clamp(angle - dy * .004 * this.surfaceWeight, 0, maxAngle)
+    const yaw = new THREE.Quaternion().setFromAxisAngle(vertical, -dx * .004 * this.surfaceWeight)
+    const right = forward.clone().cross(vertical)
+    if (right.lengthSq() < 1e-10) right.set(1, 0, 0).applyQuaternion(this.camera.quaternion)
+    right.normalize().applyQuaternion(yaw)
+    const pitch = new THREE.Quaternion().setFromAxisAngle(right, next - angle)
+    const rotation = pitch.multiply(yaw)
+    this.camera.quaternion.premultiply(rotation).normalize()
+    if (next > 1e-6 && next < Math.PI - 1e-6) {
+      const lookPoint = this.camera.position.clone().add(this.camera.getWorldDirection(new THREE.Vector3()))
+      this.camera.up.copy(vertical)
+      this.camera.lookAt(lookPoint)
+    }
+    this.camera.up.set(0, 1, 0).applyQuaternion(this.camera.quaternion)
+    this.camera.updateMatrixWorld()
+  }
+
   private rightDrag(dx: number, dy: number) {
     const anchor = this.drag?.grab
-    const weight = anchor ? this.surfaceWeight : 0
-    this.transform(new THREE.Quaternion().slerp(this.orbitRotation(dx, dy), 1 - weight))
-    if (anchor && weight > 0) this.look(dx, dy, anchor)
+    const weight = this.surfaceWeight
+    if (anchor) {
+      this.transform(new THREE.Quaternion().slerp(this.orbitRotation(dx, dy), 1 - weight))
+      if (weight > 0) this.look(dx, dy, anchor)
+      return
+    }
+    if (weight > 0) {
+      // When tilted to the horizon and zooming out, screen center can lift into
+      // sky above the limb. Keep tilt/turn responsive around the local vertical
+      // and reacquire a ground pivot as soon as the view tilts back down.
+      this.transform(new THREE.Quaternion().slerp(this.orbitRotation(dx, dy), 1 - weight))
+      this.lookInPlace(dx, dy)
+      const hit = this.hit(this.viewCenter())
+      if (hit && this.drag) this.drag.grab = hit
+      return
+    }
+    this.transform(this.orbitRotation(dx, dy))
   }
 
   private touchGesture() {
@@ -363,8 +417,9 @@ export class BodyCameraControls {
     if (this.zoomTarget !== null && direction !== this.zoomDirection) this.zoomTarget = null
     this.zoomDirection = direction
     const factor = Math.exp(THREE.MathUtils.clamp(pixels * .00064, -.7, .7))
+    const clearance = this.clearance()
     this.zoomTarget = THREE.MathUtils.clamp((this.zoomTarget ?? this.height()) * factor,
-      SURFACE_CLEARANCE, Math.max(SURFACE_CLEARANCE, this.maxDistance - this.surfaceRadius(this.camera.position)))
+      clearance, Math.max(clearance, this.maxDistance - this.surfaceRadius(this.camera.position)))
     const point = new THREE.Vector2(event.clientX, event.clientY)
     // A wheel step starting over sky stays radial while it animates, even
     // if the expanding globe subsequently reaches the pointer.

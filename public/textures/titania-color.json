@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "body": "titania",
+  "width": 2048,
+  "height": 1024,
+  "observedFraction": 0.3666,
+  "source": "JPL/USGS Voyager 2 monochrome southern-hemisphere mosaic with calibrated geometric albedo and subtle spectrophotometric tint: Medium-albedo dusty neutral-tan icy surface (p_V ~ 0.27) with bright tectonic fault scarps and craters from Voyager 2 southern-hemisphere mosaic; unobserved northern hemisphere smoothly extrapolated",
+  "longitude": "east-positive-minus180-to180",
+  "observedPercentiles": [
+    0.23839765787124634,
+    0.3564002513885498,
+    0.5775805115699768,
+    0.9046613574028015
+  ],
+  "linearLuminanceRange": [
+    0.1362541913986206,
+    0.5202019810676575
+  ],
+  "limitations": "Voyager 2 observed only 36.7% of Titania (southern hemisphere during the Jan 1986 Uranian solstice). The unobserved northern hemisphere is smoothly extrapolated from observed border reflectance with subtle procedural texture. Reconstructed visible appearance, not calibrated global visible RGB. No height inferred from brightness.",
+  "deliveredSha256": "d564e0f3f83053549d8add7af07c03da427e99d90c8942f2383490c62806644b",
+  "bytes": 930194
+}

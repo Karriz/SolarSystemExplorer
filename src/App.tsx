@@ -1,10 +1,10 @@
 import { isGiantBody, giantPlanetProfiles } from './giantPlanetProfiles'
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { ArrowLeft, ChevronDown, ChevronRight, Clock3, Compass, Focus, Info, Layers3, Pause, Play, RotateCcw, Search, X } from 'lucide-react'
+import { ArrowLeft, ChevronDown, ChevronRight, Clock3, Compass, Focus, Info, Layers3, Pause, Pin, Play, RotateCcw, Search, X } from 'lucide-react'
 import { ExplorerScene, type OrbitFilter, type ScreenMarker } from './ExplorerScene'
-import { bodyInfo, bodyOrder, positionAt, satelliteParents, parentOf, type BodyId } from './ephemeris'
+import { bodyInfo, bodyOrder, heliocentricKeplerianPosition, keplerianSatelliteOffset, positionAt, satelliteParents, parentOf, type BodyId } from './ephemeris'
 import { bodiesByCategory, bodyRegistry, moonsOf } from './bodyRegistry'
-import { atmosphereProfiles } from './atmosphereProfiles'
+import { atmosphereProfiles, isAtmosphereBody } from './atmosphereProfiles'
 import { textureSources } from './textureSources'
 import { surfaceTileSources, type TileBody } from './surfaceTiles'
 import type { TerrainStatus } from './GlobeTerrainLayer'
@@ -14,6 +14,18 @@ import { earthRenderProfile } from './EarthSurfaceRenderer'
 import { pilotLocations } from './terrainPilot'
 import type { SurfaceColorStatus } from './PlanetSurfaceRenderer'
 import { isSolidSurfaceBody, planetRenderProfiles, type SolidSurfaceBody } from './planetRenderProfiles'
+import { smallBodyProfile } from './smallBodyProfiles'
+import { cometProfile } from './CometActivityRenderer'
+import {
+  archetypeLabel,
+  loadMinorMoonCatalog,
+  loadSmallBodyCatalog,
+  MINOR_MOON_COUNTS,
+  previewArchetype,
+  type CatalogSmallBody,
+  type MinorMoonCatalogIndex,
+  type SmallBodyCatalogIndex,
+} from './SmallBodyCatalog'
 
 const AU_KM = 149_597_870.7
 const DAY_MS = 86_400_000
@@ -26,24 +38,42 @@ function distanceLabel(id: BodyId, date: Date): string {
   const d = satelliteParents[id]
     ? Math.hypot(p.x - parent.x, p.y - parent.y, p.z - parent.z) * AU_KM
     : Math.hypot(p.x, p.y, p.z)
-  return satelliteParents[id] ? `${Math.round(d).toLocaleString()} km FROM ${bodyInfo[parentOf(id)].name.toUpperCase()}` : `${d.toFixed(3)} AU FROM SUN`
+  if (satelliteParents[id]) {
+    const distStr = d < 100 ? d.toFixed(2) : Math.round(d).toLocaleString()
+    return `${distStr} km FROM ${bodyInfo[parentOf(id)].name.toUpperCase()}`
+  }
+  return `${d.toFixed(3)} AU FROM SUN`
+}
+
+function radiusLabel(radiusKm: number): string {
+  if (radiusKm < 1) return `${Math.round(radiusKm * 1000).toLocaleString()} m`
+  if (radiusKm < 20) return `${radiusKm.toFixed(1)} km`
+  return `${Math.round(radiusKm).toLocaleString()} km`
 }
 
 export default function App() {
   const canvasRef = useRef<HTMLDivElement>(null)
   const markerLayerRef = useRef<HTMLDivElement>(null)
   const sceneRef = useRef<ExplorerScene | null>(null)
-  const markerRefs = useRef({} as Record<BodyId, HTMLButtonElement | null>)
+  const markerRefs = useRef({} as Record<string, HTMLButtonElement | null>)
   const dateRef = useRef(new Date())
   const [date, setDate] = useState(dateRef.current)
   const [selected, setSelected] = useState<BodyId>('sun')
+  const [selectedCatalog, setSelectedCatalog] = useState<CatalogSmallBody | null>(null)
+  const [pinnedCatalog, setPinnedCatalog] = useState<CatalogSmallBody[]>([])
+  const [catalogIndex, setCatalogIndex] = useState<SmallBodyCatalogIndex | null>(null)
+  const [catalogState, setCatalogState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
+  const [minorMoonIndex, setMinorMoonIndex] = useState<MinorMoonCatalogIndex | null>(null)
+  const [minorMoonState, setMinorMoonState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
+  const [showAllMoons, setShowAllMoons] = useState<Partial<Record<BodyId, boolean>>>({})
   const [showIntroduction, setShowIntroduction] = useState(true)
   const [venusSurfaceView, setVenusSurfaceView] = useState(false)
   const [titanSurfaceView, setTitanSurfaceView] = useState(false)
   const [playing, setPlaying] = useState(false)
   const [speed, setSpeed] = useState(1)
   const [showOrbits, setShowOrbits] = useState(true)
-  const [orbitFilter, setOrbitFilter] = useState<OrbitFilter>({ planets: true, moons: true, smallBodies: true })
+  const [showBelts, setShowBelts] = useState(true)
+  const [orbitFilter, setOrbitFilter] = useState<OrbitFilter>({ planets: true, moons: true, smallBodies: false })
   const [collapsedParents, setCollapsedParents] = useState<Partial<Record<BodyId, boolean>>>({})
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
   const [query, setQuery] = useState('')
@@ -65,7 +95,47 @@ export default function App() {
   const [terrainStatuses, setTerrainStatuses] = useState<Partial<Record<TerrainBody, TerrainStatus>>>({})
   const terrainStatus: TerrainStatus = terrainStatuses[selected as TerrainBody] ?? { body: isTerrainBody(selected) ? selected : 'moon', state: 'loading', loadedTiles: 0, failedTiles: 0 }
   const selectedInfo = bodyInfo[selected]
-  const results = useMemo(() => bodyOrder.filter(id => bodyInfo[id].name.toLowerCase().includes(query.toLowerCase())), [query])
+  const results = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return []
+    return bodyOrder.filter(id => bodyInfo[id].name.toLowerCase().includes(q) || id.includes(q))
+  }, [query])
+  const minorMoonResults = useMemo(() => {
+    if (!minorMoonIndex || !query.trim()) return []
+    return minorMoonIndex.search(query, 8)
+  }, [minorMoonIndex, query])
+  const catalogResults = useMemo(() => {
+    if (!catalogIndex || !query.trim()) return []
+    return catalogIndex.search(query, 10)
+  }, [catalogIndex, query])
+  const dynamicMarkersList = useMemo(() => {
+    const byId = new Map<string, CatalogSmallBody>()
+    for (const b of pinnedCatalog) byId.set(b.id, b)
+    if (selectedCatalog) byId.set(selectedCatalog.id, selectedCatalog)
+    return [...byId.values()]
+  }, [pinnedCatalog, selectedCatalog])
+
+  function ensureMinorMoonsLoaded() {
+    if (minorMoonIndex || minorMoonState === 'loading') return
+    setMinorMoonState('loading')
+    loadMinorMoonCatalog()
+      .then(index => { setMinorMoonIndex(index); setMinorMoonState('ready') })
+      .catch(() => setMinorMoonState('error'))
+  }
+
+  function ensureCatalogLoaded() {
+    ensureMinorMoonsLoaded()
+    if (catalogIndex || catalogState === 'loading') return
+    setCatalogState('loading')
+    loadSmallBodyCatalog()
+      .then(index => { setCatalogIndex(index); setCatalogState('ready') })
+      .catch(() => setCatalogState('error'))
+  }
+
+  function toggleShowAllMoons(parentId: BodyId) {
+    ensureMinorMoonsLoaded()
+    setShowAllMoons(prev => ({ ...prev, [parentId]: !prev[parentId] }))
+  }
 
   useEffect(() => {
     if (!canvasRef.current) return
@@ -129,12 +199,34 @@ export default function App() {
       setCollapsedParents(prev => ({ ...prev, [parent]: false }))
     }
     setShowIntroduction(false)
+    setSelectedCatalog(null)
     setSelected(id)
     setInfoOpen(true)
     setSearchOpen(false)
     setQuery('')
     setSidebarOpen(false)
     sceneRef.current?.focus(id)
+  }
+
+  function chooseCatalog(body: CatalogSmallBody) {
+    setShowIntroduction(false)
+    setSelectedCatalog(body)
+    setInfoOpen(true)
+    setSearchOpen(false)
+    setQuery('')
+    setSidebarOpen(false)
+    sceneRef.current?.focusCatalogBody(body)
+  }
+
+  function togglePinCatalog(body: CatalogSmallBody) {
+    const exists = pinnedCatalog.some(b => b.id === body.id)
+    if (exists) {
+      setPinnedCatalog(prev => prev.filter(b => b.id !== body.id))
+      sceneRef.current?.setCatalogBodyPinned(body.id, false)
+    } else {
+      setPinnedCatalog(prev => [...prev, body])
+      sceneRef.current?.setCatalogBodyPinned(body.id, true)
+    }
   }
 
   function toggleParentMoons(id: BodyId) {
@@ -171,7 +263,7 @@ export default function App() {
       <div className="scene-vignette" />
 
       <header className="topbar">
-        <div className="brand" onClick={() => { sceneRef.current?.overview(); setShowIntroduction(true); setSelected('sun') }} role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') { sceneRef.current?.overview(); setShowIntroduction(true); setSelected('sun') } }}>
+        <div className="brand" onClick={() => { sceneRef.current?.overview(); setShowIntroduction(true); setSelectedCatalog(null); setSelected('sun') }} role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') { sceneRef.current?.overview(); setShowIntroduction(true); setSelectedCatalog(null); setSelected('sun') } }}>
           <span className="brand-mark"><span /></span>
           <span><strong>ORRERY</strong><small>SOLAR SYSTEM EXPLORER</small></span>
         </div>
@@ -185,10 +277,30 @@ export default function App() {
         <div className="sidebar-heading"><span>EXPLORE</span><button className="icon-button mobile-close" aria-label="Close explorer" onClick={() => setSidebarOpen(false)}><X size={18} /></button></div>
         <div className="search-wrap">
           <Search size={18} />
-          <input aria-label="Search celestial bodies" placeholder="Search celestial bodies..." value={query} onFocus={() => setSearchOpen(true)} onChange={e => { setQuery(e.target.value); setSearchOpen(true) }} onKeyDown={e => { if (e.key === 'Enter' && results[0]) choose(results[0]); if (e.key === 'Escape') setSearchOpen(false) }} />
+          <input
+            aria-label="Search celestial bodies"
+            placeholder="Search planets, 450+ moons, 30k+ asteroids..."
+            value={query}
+            onFocus={() => { setSearchOpen(true); ensureCatalogLoaded() }}
+            onChange={e => { setQuery(e.target.value); setSearchOpen(true); ensureCatalogLoaded() }}
+            onKeyDown={e => {
+              if (e.key === 'Enter') {
+                if (results[0]) choose(results[0])
+                else if (minorMoonResults[0]) chooseCatalog(minorMoonResults[0])
+                else if (catalogResults[0]) chooseCatalog(catalogResults[0])
+              }
+              if (e.key === 'Escape') setSearchOpen(false)
+            }}
+          />
           {query && <button aria-label="Clear search" onClick={() => setQuery('')}><X size={15} /></button>}
         </div>
-        {searchOpen && query && <div className="search-results">{results.length ? results.map(id => <button key={id} onClick={() => choose(id)}><span className="body-dot" style={{ background: bodyInfo[id].color }} />{bodyInfo[id].name}<small>{bodyInfo[id].kind}</small></button>) : <div className="no-results">No matching body</div>}</div>}
+        {searchOpen && query && <div className="search-results">
+          {results.map(id => <button key={id} onClick={() => choose(id)}><span className="body-dot" style={{ background: bodyInfo[id].color }} />{bodyInfo[id].name}<small>{bodyInfo[id].kind}</small></button>)}
+          {minorMoonResults.map(body => <button key={body.id} onClick={() => chooseCatalog(body)}><span className="body-dot" style={{ background: body.color }} />{body.label}<small>{body.parentId ? `${bodyInfo[body.parentId].name.toUpperCase()} MOON` : 'MOON'} · {radiusLabel(body.radiusKm)}</small></button>)}
+          {catalogResults.map(body => <button key={body.id} onClick={() => chooseCatalog(body)}><span className="body-dot" style={{ background: body.color }} />{body.label}<small>{body.cls} · {radiusLabel(body.radiusKm)}</small></button>)}
+          {(catalogState === 'loading' || minorMoonState === 'loading') && <div className="no-results">Loading JPL moons &amp; 30,800+ SBDB catalog…</div>}
+          {!results.length && !minorMoonResults.length && !catalogResults.length && catalogState !== 'loading' && minorMoonState !== 'loading' && <div className="no-results">No matching body</div>}
+        </div>}
         <div className="nav-section-title">OUR SOLAR SYSTEM <span>{bodyOrder.length} OBJECTS</span></div>
         <div className="body-list">
           {planetsAndSun.map(descriptor => {
@@ -217,12 +329,34 @@ export default function App() {
                   )}
                 </div>
                 {!collapsed && moons.map(moon => (
-                  <button key={moon.id} className={`body-row ${selected === moon.id ? 'active' : ''} moon-row`} onClick={() => choose(moon.id)}>
+                  <button key={moon.id} className={`body-row ${!selectedCatalog && selected === moon.id ? 'active' : ''} moon-row`} onClick={() => choose(moon.id)}>
                     <span className={`body-icon icon-${moon.id}`} style={{ '--body-color': moon.color } as React.CSSProperties} />
                     <span>{moon.name}<small>{descriptor.name.toUpperCase()}’S MOON</small></span>
-                    {selected === moon.id && <span className="row-active-mark" />}
+                    {!selectedCatalog && selected === moon.id && <span className="row-active-mark" />}
                   </button>
                 ))}
+                {!collapsed && (MINOR_MOON_COUNTS[id] ?? 0) > 0 && (() => {
+                  const minorCount = MINOR_MOON_COUNTS[id]!
+                  const expanded = !!showAllMoons[id]
+                  const minorList = expanded && minorMoonIndex ? minorMoonIndex.byParent(id) : []
+                  return <>
+                    <button
+                      className="moon-show-all"
+                      aria-expanded={expanded}
+                      onClick={() => toggleShowAllMoons(id)}
+                    >
+                      {expanded ? `Hide ${minorCount} minor moons` : `Show all (+${minorCount} moons)`}
+                    </button>
+                    {expanded && minorMoonState === 'loading' && <div className="moon-show-all-note">Loading JPL satellite catalog…</div>}
+                    {expanded && minorList.map(moon => (
+                      <button key={moon.id} className={`body-row ${selectedCatalog?.id === moon.id ? 'active' : ''} moon-row minor-moon-row`} onClick={() => chooseCatalog(moon)}>
+                        <span className="body-icon minor-moon-icon" style={{ '--body-color': moon.color } as React.CSSProperties} />
+                        <span>{moon.label}<small>{radiusLabel(moon.radiusKm)} · {moon.provisional ? 'PROVISIONAL' : 'MINOR MOON'}</small></span>
+                        {selectedCatalog?.id === moon.id && <span className="row-active-mark" />}
+                      </button>
+                    ))}
+                  </>
+                })()}
               </div>
             )
           })}
@@ -238,40 +372,150 @@ export default function App() {
                   <span>{group.label}</span>
                   <span>{group.items.length} {collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}</span>
                 </button>
-                {!collapsed && group.items.map(item => (
-                  <button key={item.id} className={`body-row ${selected === item.id ? 'active' : ''}`} onClick={() => choose(item.id)}>
-                    <span className={`body-icon icon-${item.id}`} style={{ '--body-color': item.color } as React.CSSProperties} />
-                    <span>{item.name}<small>{item.kind}</small></span>
-                    {selected === item.id && <span className="row-active-mark" />}
-                  </button>
-                ))}
+                {!collapsed && group.items.map(item => {
+                  const moons = moonsOf(item.id)
+                  const moonsCollapsed = !!collapsedParents[item.id]
+                  return (
+                    <div key={item.id} className="body-group">
+                      <div className="body-row-wrap">
+                        <button className={`body-row ${selected === item.id ? 'active' : ''}`} onClick={() => choose(item.id)}>
+                          <span className={`body-icon icon-${item.id}`} style={{ '--body-color': item.color } as React.CSSProperties} />
+                          <span>{item.name}<small>{item.kind}</small></span>
+                          {selected === item.id && <span className="row-active-mark" />}
+                        </button>
+                        {moons.length > 0 && (
+                          <button
+                            className="moon-toggle"
+                            aria-expanded={!moonsCollapsed}
+                            aria-label={`${moonsCollapsed ? 'Show' : 'Hide'} ${item.name} moons (${moons.length})`}
+                            title={`${moonsCollapsed ? 'Show' : 'Hide'} ${moons.length} moon${moons.length === 1 ? '' : 's'}`}
+                            onClick={() => toggleParentMoons(item.id)}
+                          >
+                            <span>{moons.length}</span>
+                            {moonsCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                          </button>
+                        )}
+                      </div>
+                      {!moonsCollapsed && moons.map(moon => (
+                        <button key={moon.id} className={`body-row ${!selectedCatalog && selected === moon.id ? 'active' : ''} moon-row`} onClick={() => choose(moon.id)}>
+                          <span className={`body-icon icon-${moon.id}`} style={{ '--body-color': moon.color } as React.CSSProperties} />
+                          <span>{moon.name}<small>{item.name.toUpperCase()}’S MOON</small></span>
+                          {!selectedCatalog && selected === moon.id && <span className="row-active-mark" />}
+                        </button>
+                      ))}
+                      {!moonsCollapsed && (MINOR_MOON_COUNTS[item.id] ?? 0) > 0 && (() => {
+                        const minorCount = MINOR_MOON_COUNTS[item.id]!
+                        const expanded = !!showAllMoons[item.id]
+                        const minorList = expanded && minorMoonIndex ? minorMoonIndex.byParent(item.id) : []
+                        return <>
+                          <button
+                            className="moon-show-all"
+                            aria-expanded={expanded}
+                            onClick={() => toggleShowAllMoons(item.id)}
+                          >
+                            {expanded ? `Hide ${minorCount} minor moons` : `Show all (+${minorCount} moons)`}
+                          </button>
+                          {expanded && minorMoonState === 'loading' && <div className="moon-show-all-note">Loading JPL satellite catalog…</div>}
+                          {expanded && minorList.map(moon => (
+                            <button key={moon.id} className={`body-row ${selectedCatalog?.id === moon.id ? 'active' : ''} moon-row minor-moon-row`} onClick={() => chooseCatalog(moon)}>
+                              <span className="body-icon minor-moon-icon" style={{ '--body-color': moon.color } as React.CSSProperties} />
+                              <span>{moon.label}<small>{radiusLabel(moon.radiusKm)} · {moon.provisional ? 'PROVISIONAL' : 'MINOR MOON'}</small></span>
+                              {selectedCatalog?.id === moon.id && <span className="row-active-mark" />}
+                            </button>
+                          ))}
+                        </>
+                      })()}
+                    </div>
+                  )
+                })}
               </div>
             )
           })}
+          {pinnedCatalog.length > 0 && <div className="nav-category">
+            <button className="nav-category-toggle" aria-expanded={!collapsedGroups.pinned} onClick={() => toggleGroup('pinned')}>
+              <span>PINNED CATALOG</span>
+              <span>{pinnedCatalog.length} {collapsedGroups.pinned ? <ChevronRight size={12} /> : <ChevronDown size={12} />}</span>
+            </button>
+            {!collapsedGroups.pinned && pinnedCatalog.map(body => (
+              <div key={body.id} className="body-group">
+                <div className="body-row-wrap">
+                  <button className={`body-row ${selectedCatalog?.id === body.id ? 'active' : ''}`} onClick={() => chooseCatalog(body)}>
+                    <span className="body-icon" style={{ '--body-color': body.color } as React.CSSProperties} />
+                    <span>{body.label}<small>{body.kindLabel}</small></span>
+                    {selectedCatalog?.id === body.id && <span className="row-active-mark" />}
+                  </button>
+                  <button className="moon-toggle" title={`Unpin ${body.label}`} aria-label={`Unpin ${body.label}`} onClick={() => togglePinCatalog(body)}><X size={12} /></button>
+                </div>
+              </div>
+            ))}
+          </div>}
         </div>
         <div className="sidebar-bottom"><span className="tiny-orbit" /> <span>Left drag to orbit <b>·</b> Right drag to turn / tilt nearby <b>·</b> Scroll to zoom</span></div>
       </aside>
 
       <div className="marker-layer" ref={markerLayerRef}>
-        {bodyOrder.map(id => <button key={id} ref={element => { markerRefs.current[id] = element }} className={`marker ${selected === id ? 'selected' : ''} marker-${id}`} onClick={() => choose(id)} aria-label={`Focus ${bodyInfo[id].name}`}>
+        {bodyOrder.map(id => <button key={id} ref={element => { markerRefs.current[id] = element }} className={`marker ${!selectedCatalog && selected === id ? 'selected' : ''} marker-${id}`} onClick={() => choose(id)} aria-label={`Focus ${bodyInfo[id].name}`}>
           <span className="marker-point" style={{ '--body-color': bodyInfo[id].color } as CSSProperties} />
           <span className="marker-label">{bodyInfo[id].name}</span>
         </button>)}
+        {dynamicMarkersList.map(body => <button key={body.id} ref={element => { markerRefs.current[body.id] = element }} className={`marker ${selectedCatalog?.id === body.id ? 'selected' : ''}`} onClick={() => chooseCatalog(body)} aria-label={`Focus ${body.label}`}>
+          <span className="marker-point" style={{ '--body-color': body.color } as CSSProperties} />
+          <span className="marker-label">{body.label}</span>
+        </button>)}
       </div>
 
-      {selected === 'sun' && showIntroduction && <div className="scene-caption"><span className="eyebrow">THE COSMOS, AT YOUR FINGERTIPS</span><h1>Explore our<br /><em>Solar System.</em></h1><p>Travel through space and time. Discover the worlds that orbit our Sun.</p></div>}
+      {!selectedCatalog && selected === 'sun' && showIntroduction && <div className="scene-caption"><span className="eyebrow">THE COSMOS, AT YOUR FINGERTIPS</span><h1>Explore our<br /><em>Solar System.</em></h1><p>Travel through space and time. Discover the worlds that orbit our Sun.</p></div>}
 
       <div className="view-controls">
-        <button title="Solar System overview" onClick={() => { sceneRef.current?.overview(); setShowIntroduction(true); setSelected('sun'); setInfoOpen(true) }}><Compass size={18} /> <span>Overview</span></button>
+        <button title="Solar System overview" onClick={() => { sceneRef.current?.overview(); setShowIntroduction(true); setSelectedCatalog(null); setSelected('sun'); setInfoOpen(true) }}><Compass size={18} /> <span>Overview</span></button>
         <button title="Toggle orbit paths" className={showOrbits ? 'control-on' : ''} onClick={() => { sceneRef.current?.setOrbits(!showOrbits); setShowOrbits(!showOrbits) }}><Layers3 size={18} /> <span>Orbits</span></button>
         {showOrbits && <button title="Toggle moon orbit paths" className={`orbit-chip ${orbitFilter.moons ? 'control-on' : ''}`} onClick={() => toggleOrbitGroup('moons')}><span>Moons</span></button>}
+        <button title="Toggle subtle Main Asteroid Belt, Jupiter Trojans, and Kuiper Belt dust" className={`orbit-chip ${showBelts ? 'control-on' : ''}`} onClick={() => { const next = !showBelts; setShowBelts(next); sceneRef.current?.setBelts(next) }}><span>Belts</span></button>
+        {(dwarfPlanets.length > 0 || asteroids.length > 0 || comets.length > 0) && <button title="Show dwarf planets, asteroids, and comets in overview and orbits" className={`orbit-chip ${orbitFilter.smallBodies ? 'control-on' : ''}`} onClick={() => toggleOrbitGroup('smallBodies')}><span>Small Bodies</span></button>}
       </div>
 
-      {infoOpen && <section className="info-card">
+      {infoOpen && selectedCatalog && (() => {
+        const isMoon = Boolean(selectedCatalog.isMinorMoon && selectedCatalog.parentId && selectedCatalog.satelliteOrbit)
+        const parentName = isMoon ? bodyInfo[selectedCatalog.parentId!].name : ''
+        const positionText = isMoon
+          ? (() => {
+              const off = keplerianSatelliteOffset(selectedCatalog.satelliteOrbit!, date)
+              const km = Math.hypot(off.x, off.y, off.z) * AU_KM
+              return `${Math.round(km).toLocaleString()} km FROM ${parentName.toUpperCase()}`
+            })()
+          : (() => {
+              const pos = heliocentricKeplerianPosition(selectedCatalog.elements, date)
+              return `${Math.hypot(pos.x, pos.y, pos.z).toFixed(3)} AU FROM SUN`
+            })()
+        const isPinned = pinnedCatalog.some(b => b.id === selectedCatalog.id)
+        const arch = archetypeLabel(previewArchetype(selectedCatalog))
+        return <section className="info-card">
+          <div className="info-top"><span className="eyebrow">{isMoon ? 'JPL SATELLITE CATALOG' : 'JPL SBDB CATALOG'}</span><button className="icon-button" aria-label="Close information panel" onClick={() => setInfoOpen(false)}><X size={17} /></button></div>
+          <div className="info-title"><span className="info-planet" style={{ '--body-color': selectedCatalog.color } as React.CSSProperties} /><div><h2>{selectedCatalog.label}</h2><span>{selectedCatalog.kindLabel}</span></div></div>
+          {isMoon
+            ? <p>Dynamically loaded from NASA/JPL Solar System Dynamics orbiting {parentName} (a = {Math.round(selectedCatalog.satelliteOrbit!.aKm).toLocaleString()} km, e = {selectedCatalog.satelliteOrbit!.e.toFixed(3)}, i = {selectedCatalog.satelliteOrbit!.incDeg.toFixed(1)}°, P = {(selectedCatalog.periodDays ?? 0) < 10 ? (selectedCatalog.periodDays ?? 0).toFixed(2) : Math.round(selectedCatalog.periodDays ?? 0).toLocaleString()} d).</p>
+            : <p>Dynamically loaded from the NASA/JPL Small-Body Database with observed Keplerian orbit (a = {selectedCatalog.elements.a.toFixed(3)} AU, e = {selectedCatalog.elements.e.toFixed(3)}, i = {selectedCatalog.elements.i.toFixed(1)}°).</p>}
+          <div className="info-stat"><span>{selectedCatalog.observedDiameter ? 'MEAN RADIUS' : 'EST. RADIUS'}</span><strong>{radiusLabel(selectedCatalog.radiusKm)}</strong></div>
+          <div className="info-stat"><span>POSITION</span><strong>{positionText}</strong></div>
+          {selectedCatalog.rotPerHr > 0 && <div className="info-stat"><span>{isMoon ? 'EST. ROTATION' : 'ROTATION PERIOD'}</span><strong>{selectedCatalog.rotPerHr < 100 ? `${selectedCatalog.rotPerHr.toFixed(2)} h` : `${(selectedCatalog.rotPerHr / 24).toFixed(1)} d`}</strong></div>}
+          {isMoon
+            ? <div className="surface-source">Orbit &amp; data: <a href="https://ssd.jpl.nasa.gov/sats/elem/" target="_blank" rel="noreferrer">NASA/JPL SSD Satellite #{selectedCatalog.spkid}</a></div>
+            : <div className="surface-source">Orbit &amp; data: <a href={`https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=${selectedCatalog.spkid}`} target="_blank" rel="noreferrer">NASA/JPL SBDB #{selectedCatalog.spkid}</a></div>}
+          <div className="surface-source">Color: {selectedCatalog.specLabel} ({selectedCatalog.observedSpectrum ? 'observed taxonomy' : 'dynamical-group estimate'}; {selectedCatalog.observedAlbedo ? `measured p_V = ${selectedCatalog.albedo.toFixed(3)}` : `assumed p_V ≈ ${selectedCatalog.albedo.toFixed(2)}`}).</div>
+          <div className="surface-source">Shape: procedural 3D {arch.toLowerCase()} deterministically seeded from NAIF/SPK ID and size · observed JPL orbit.</div>
+          {selectedCatalog.visibilityLift > 0 && <div className="surface-source">Visibility: gentle documented brightness lift applied for dark surface (p_V ≈ {selectedCatalog.albedo.toFixed(3)}).</div>}
+          <div className="info-actions">
+            <button onClick={() => sceneRef.current?.focusCatalogBody(selectedCatalog)}><Focus size={16} /> Focus view</button>
+            <button className="quiet" onClick={() => togglePinCatalog(selectedCatalog)}><Pin size={15} /> {isPinned ? 'Unpin' : 'Pin'}</button>
+            {isMoon && selectedCatalog.parentId && <button className="quiet" onClick={() => choose(selectedCatalog.parentId!)}><ArrowLeft size={15} /> {parentName}</button>}
+          </div>
+        </section>
+      })()}
+      {infoOpen && !selectedCatalog && <section className="info-card">
         <div className="info-top"><span className="eyebrow">CURRENTLY EXPLORING</span><button className="icon-button" aria-label="Close information panel" onClick={() => setInfoOpen(false)}><X size={17} /></button></div>
         <div className="info-title"><span className={`info-planet icon-${selected}`} style={{ '--body-color': selectedInfo.color } as React.CSSProperties} /><div><h2>{selectedInfo.name}</h2><span>{selectedInfo.kind}</span></div></div>
         <p>{selectedInfo.description}</p>
-        <div className="info-stat"><span>MEAN RADIUS</span><strong>{Math.round(selectedInfo.radiusKm).toLocaleString()} km</strong></div>
+        <div className="info-stat"><span>MEAN RADIUS</span><strong>{radiusLabel(selectedInfo.radiusKm)}</strong></div>
         <div className="info-stat"><span>POSITION</span><strong>{distanceLabel(selected, date)}</strong></div>
         {selected === 'venus' && <div className="terrain-controls">
           <div className="terrain-options"><button aria-pressed={venusSurfaceView} onClick={() => { const reveal = !venusSurfaceView; sceneRef.current?.setAtmosphereVisible('venus', !reveal); setVenusSurfaceView(reveal) }}>{venusSurfaceView ? 'Show atmosphere and clouds' : 'Reveal surface'}</button></div>
@@ -281,7 +525,10 @@ export default function App() {
           <div className="terrain-options"><button aria-pressed={titanSurfaceView} onClick={() => { const reveal = !titanSurfaceView; sceneRef.current?.setAtmosphereVisible('titan', !reveal); setTitanSurfaceView(reveal) }}>{titanSurfaceView ? 'Show atmosphere and haze' : 'Reveal surface'}</button></div>
           <div className="surface-source">{titanSurfaceView ? 'Scientific surface view · layered haze hidden' : 'Visible-light model · dense tholin haze obscures the surface'}</div>
         </div>}
-        {isGiantBody(selected) && <div className="surface-source">Atmosphere: modeled clouds and haze · illustrative motion<br /><a href={giantPlanetProfiles[selected].source} target="_blank" rel="noreferrer">NASA reference shape</a> · 1 bar level</div>}
+        {isGiantBody(selected) && <div className="surface-source">Atmosphere &amp; rings: modeled clouds, haze, and {selected === 'saturn' ? 'C/B/A ring system' : selected === 'jupiter' ? 'halo, main, and gossamer dust rings' : selected === 'uranus' ? 'classical narrow dark rings (ζ through ε)' : 'Galle, Le Verrier, Lassell, Arago, and Adams ring arcs'} · illustrative motion<br /><a href={giantPlanetProfiles[selected].source} target="_blank" rel="noreferrer">NASA reference shape</a> · 1 bar level</div>}
+        {selected === 'io' && <div className="surface-source">Volcanism: modeled night-side lava lakes at 18 Galileo/Juno hotspots (Loki, Pele, Tvashtar, Prometheus, etc.) and 6 persistent umbrella plumes · illustrative glow &amp; motion</div>}
+        {selected === 'enceladus' && <div className="surface-source">Cryovolcanism: modeled persistent south-polar Tiger Stripe water-ice plumes (Alexandria, Cairo, Baghdad, Damascus Sulci) · illustrative motion</div>}
+        {selected === 'triton' && <div className="surface-source">Cryovolcanism: modeled Voyager 2 south-polar nitrogen geysers (Mahilani, Hili, and southern cap vents) sheared into downwind trails · illustrative motion</div>}
         {selected === 'sun' && <div className="surface-source">Modeled <a href="https://science.nasa.gov/sun/facts/" target="_blank" rel="noreferrer">visible-light photosphere</a> and sunspots · corona and photographic glare enhanced for visibility</div>}
         {selected !== 'sun' && <div className="surface-source">Rotation: <a href={selected === 'earth' ? 'https://aa.usno.navy.mil/faq/GAST' : 'https://naif.jpl.nasa.gov/pub/naif/generic_kernels/pck/pck00011.tpc'} target="_blank" rel="noreferrer">{selected === 'earth' ? 'USNO sidereal time' : 'JPL NAIF planetary constants'}</a> · approximate</div>}
         {textureSources[selected] && !surfaceProfile && <div className="surface-source">Surface: <a href={textureSources[selected]!.page} target="_blank" rel="noreferrer">{textureSources[selected]!.label}</a> · {textureSources[selected]!.credit}</div>}
@@ -291,8 +538,20 @@ export default function App() {
           {(bodyRegistry[selected].visibilityLift ?? 0) > 0 && <div className="surface-source">Visibility: gentle documented brightness lift applied for low-albedo surface detail.</div>}
           {surfaceColorStatus?.message && <div role="status" className="surface-source">{surfaceColorStatus.message}</div>}
         </>}
+        {(() => {
+          const sb = smallBodyProfile(selected)
+          if (!sb) return null
+          const cp = cometProfile(selected)
+          return <>
+            <div className="surface-source">Shape: <a href={sb.shapeSource.url} target="_blank" rel="noreferrer">{sb.shapeSource.label}</a> · {sb.shapeSource.credit}</div>
+            <div className="surface-source">{sb.shapeDescription}</div>
+            {cp && <div className="surface-source">{cp.active ? 'Activity: Modeled solar-distance coma and tails · illustrative geometry' : 'Activity: Observed inactive interstellar body · no coma or tail'}</div>}
+            {(sb.visibilityLift ?? 0) > 0 && <div className="surface-source">Visibility: gentle documented brightness lift applied for low-albedo surface (p_V ≈ {sb.albedo.toFixed(3)}).</div>}
+            {cp && <div className="terrain-controls"><div className="terrain-options"><button onClick={() => { setPlaying(false); updateDate(new Date(cp.perihelionIso)); sceneRef.current?.focus(selected) }}>Jump to perihelion ({cp.perihelionIso.slice(0, 10)})</button></div></div>}
+          </>
+        })()}
         {selected !== 'earth' && !surfaceProfile && selected in surfaceTileSources && <div className="surface-source">Detail: <a href={surfaceTileSources[selected as TileBody].page} target="_blank" rel="noreferrer">{surfaceTileSources[selected as TileBody].label}</a> · {surfaceTileSources[selected as TileBody].credit}</div>}
-        {(selected === 'earth' || selected === 'mars' || selected === 'venus' || selected === 'titan') && <div className="surface-source">Atmosphere: <a href={atmosphereProfiles[selected].source} target="_blank" rel="noreferrer">{selected === 'earth' ? 'Modeled air and global clouds' : selected === 'mars' ? 'Modeled dust haze' : selected === 'titan' ? 'Modeled nitrogen air and layered haze' : 'Modeled dense air and clouds'}</a> · {selected === 'venus' || selected === 'titan' ? 'generated structure · illustrative motion' : selected === 'earth' ? 'fixed Blue Marble cloud mosaic' : 'fixed conditions'}</div>}
+        {isAtmosphereBody(selected) && <div className="surface-source">Atmosphere: <a href={atmosphereProfiles[selected].source} target="_blank" rel="noreferrer">{selected === 'earth' ? 'Modeled air and global clouds' : selected === 'mars' ? 'Modeled dust haze' : selected === 'titan' ? 'Modeled nitrogen air and layered haze' : selected === 'pluto' || selected === 'triton' ? 'Modeled tenuous nitrogen and blue haze' : 'Modeled dense air and clouds'}</a> · {selected === 'venus' || selected === 'titan' ? 'generated structure · illustrative motion' : selected === 'earth' ? 'fixed Blue Marble cloud mosaic' : 'fixed conditions'}</div>}
 
         {selected === 'earth' && <div className="terrain-controls">
           <div className="surface-source">Explore measured terrain</div>
@@ -301,7 +560,7 @@ export default function App() {
           <div className="surface-source">Color: <a href={earthRenderProfile.colorSource.url} target="_blank" rel="noreferrer">NASA compact base composite</a> · {regionalStatus?.surface?.color === 'original' ? 'original fallback' : regionalStatus?.surface?.color === 'unavailable' ? 'unavailable · placeholder' : regionalStatus?.surface?.color === 'compact' ? 'loaded' : 'loading'}</div>
           <div className="surface-source">Materials & water: <a href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a> · <a href="https://openmaptiles.org/" target="_blank" rel="noreferrer">© OpenMapTiles</a> · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a></div>
           <div role="status" className="surface-source">{regionalStatus?.surface?.vectors.ready ? 'Mapped local surfaces' : regionalStatus?.surface?.vectors.failed ? 'Local mapping unavailable · global fallback' : regionalStatus?.surface?.vectors.requests ? 'Loading mapped surfaces…' : 'Local mapping loads nearby'} · generated ground detail</div>
-          <div className="surface-source">Global ocean outline: <a href="https://www.naturalearthdata.com/" target="_blank" rel="noreferrer">Natural Earth</a> · Clouds: <a href="https://commons.wikimedia.org/wiki/File:Solarsystemscope_texture_8k_earth_clouds.jpg" target="_blank" rel="noreferrer">NASA Blue Marble / Solar System Scope</a> (CC BY 4.0)</div>
+          <div className="surface-source">Global ocean outline: <a href="https://www.naturalearthdata.com/" target="_blank" rel="noreferrer">Natural Earth</a> · Clouds &amp; city lights: <a href="https://commons.wikimedia.org/wiki/File:Solarsystemscope_texture_8k_earth_clouds.jpg" target="_blank" rel="noreferrer">NASA Blue/Black Marble / Solar System Scope</a> (CC BY 4.0)</div>
           {regionalStatus?.surface?.water === 'unavailable' && <div role="status" className="surface-source">Global water mask unavailable · showing base composite</div>}
           <div className="surface-source">Elevation: <a href="https://mapterhorn.com/attribution/" target="_blank" rel="noreferrer">© Mapterhorn</a> · streamed terrain</div>
         </div>}

@@ -1,5 +1,5 @@
 import type { BodyId } from './ephemeris'
-import { MARS_DETAIL_PROFILE, MOON_DETAIL_PROFILE, MERCURY_DETAIL_PROFILE, VENUS_DETAIL_PROFILE, MIMAS_DETAIL_PROFILE, ENCELADUS_DETAIL_PROFILE, TETHYS_DETAIL_PROFILE, DIONE_DETAIL_PROFILE, RHEA_DETAIL_PROFILE, TITAN_DETAIL_PROFILE, IAPETUS_DETAIL_PROFILE, IO_DETAIL_PROFILE, EUROPA_DETAIL_PROFILE, GANYMEDE_DETAIL_PROFILE, CALLISTO_DETAIL_PROFILE, type SurfaceDetailProfile } from './planetSurfaceMaterial.ts'
+import { MARS_DETAIL_PROFILE, MOON_DETAIL_PROFILE, MERCURY_DETAIL_PROFILE, VENUS_DETAIL_PROFILE, MIMAS_DETAIL_PROFILE, ENCELADUS_DETAIL_PROFILE, TETHYS_DETAIL_PROFILE, DIONE_DETAIL_PROFILE, RHEA_DETAIL_PROFILE, TITAN_DETAIL_PROFILE, IAPETUS_DETAIL_PROFILE, MIRANDA_DETAIL_PROFILE, ARIEL_DETAIL_PROFILE, UMBRIEL_DETAIL_PROFILE, TITANIA_DETAIL_PROFILE, OBERON_DETAIL_PROFILE, TRITON_DETAIL_PROFILE, CERES_DETAIL_PROFILE, VESTA_DETAIL_PROFILE, PLUTO_DETAIL_PROFILE, CHARON_DETAIL_PROFILE, IO_DETAIL_PROFILE, EUROPA_DETAIL_PROFILE, GANYMEDE_DETAIL_PROFILE, CALLISTO_DETAIL_PROFILE, type SurfaceDetailProfile } from './planetSurfaceMaterial.ts'
 import type { LiquidSurfaceProfile } from './liquidSurfaceMaterial.ts'
 
 export type SolidSurfaceProfile = {
@@ -8,6 +8,7 @@ export type SolidSurfaceProfile = {
   /** Preserve the accepted Mars color sampler while sharing material ownership. */
   cubeColorSampling: boolean
   originalColorWidth: number
+  compactColorWidth?: number
   fallbackColor?: { file: string; message: string }
   noDataColor?: readonly [number, number, number]
   generatedDetail: boolean
@@ -140,6 +141,90 @@ export const planetRenderProfiles = {
     id: 'mars', generatedDetail: true, originalColorWidth: 1440, detail: MARS_DETAIL_PROFILE, cubeColorSampling: true,
     colorSource: { url: 'https://astrogeology.usgs.gov/search/map/mars_year_24_28_moc_wa_red_and_blue_2023', label: 'MGS MOC-WA red/blue reflectance', credit: 'USGS / NASA / SwRI · Robbins (2023)' },
     colorDescription: 'MOC-WA seasonal mean: measured red/blue reflectance, estimated green.',
+  },
+  ceres: {
+    id: 'ceres', generatedDetail: true, originalColorWidth: 4096,
+    detail: CERES_DETAIL_PROFILE, cubeColorSampling: true,
+    referenceAxesMeters: [487300, 446000, 487300],
+    fallbackColor: { file: 'ceres-color-reference.png', message: 'Compact color unavailable · showing Dawn Ceres reference' },
+    colorSource: { url: 'https://astrogeology.usgs.gov/search/map/ceres_dawn_fc_dlr_global_20ppd_oct2015', label: 'Dawn FC global clear-filter visible reflectance', credit: 'NASA / JPL-Caltech / UCLA / MPS / DLR / IDA · Dawn' },
+    colorDescription: 'Dawn Framing Camera global reflectance calibrated to Ceres’s dark carbonaceous surface (~0.09) and Occator’s bright carbonate salt faculae, with gentle visibility lift. Elevation is 100% measured Dawn HAMO 60 ppd stereo DTM including oblate figure. Fine surface detail is generated.',
+    terrainDescription: 'Measured Dawn HAMO global stereo DTM (100% coverage · 140 m source grid)',
+  },
+  vesta: {
+    id: 'vesta', generatedDetail: true, originalColorWidth: 4096,
+    detail: VESTA_DETAIL_PROFILE, cubeColorSampling: true,
+    referenceAxesMeters: [289000, 229000, 280000],
+    fallbackColor: { file: 'vesta-color-reference.png', message: 'Compact color unavailable · showing Dawn Vesta reference' },
+    colorSource: { url: 'https://astrogeology.usgs.gov/search/map/vesta_dawn_fc_hamo_mosaic_global_74ppd', label: 'Dawn FC HAMO global basaltic reflectance', credit: 'NASA / JPL-Caltech / UCLA / MPS / DLR / IDA · Dawn' },
+    colorDescription: 'Dawn Framing Camera 74 ppd global mosaic calibrated to Vesta’s basaltic visible reflectance. Elevation is 100% measured Dawn HAMO 48 ppd stereo DTM including Vesta’s full triaxial shape and the 505 km Rheasilvia south-polar basin. Fine surface detail is generated.',
+    terrainDescription: 'Measured Dawn HAMO global stereo DTM (100% coverage · 100 m source grid)',
+  },
+  pluto: {
+    id: 'pluto', generatedDetail: true, originalColorWidth: 4096,
+    detail: PLUTO_DETAIL_PROFILE, cubeColorSampling: true,
+    fallbackColor: { file: 'pluto-color-reference.png', message: 'Compact color unavailable · showing New Horizons Pluto reference' },
+    colorSource: { url: 'https://science.nasa.gov/photojournal/pluto-color-map/', label: 'New Horizons MVIC global color & 300 m mosaic', credit: 'NASA / JHUAPL / SwRI / USGS · New Horizons' },
+    colorDescription: 'New Horizons MVIC PIA11707 global visible color fused with the 300 m LORRI/MVIC mosaic across the observed 68% of Pluto; southern-winter polar darkness uses smooth extrapolated frost fill. Measured stereo DEM covers ~46% (encounter hemisphere); unobserved far-side/polar terrain is smoothly completed. Fine detail is generated.',
+    terrainDescription: 'New Horizons 300 m stereo DEM (~46% measured) & smoothly completed unobserved gaps',
+  },
+  charon: {
+    id: 'charon', generatedDetail: true, originalColorWidth: 4096,
+    detail: CHARON_DETAIL_PROFILE, cubeColorSampling: true,
+    fallbackColor: { file: 'charon-color-reference.png', message: 'Compact color unavailable · showing New Horizons Charon reference' },
+    colorSource: { url: 'https://astrogeology.usgs.gov/search/map/charon_new_horizons_global_mosaic_300m', label: 'New Horizons 300 m mosaic with MVIC-informed polar tholin color', credit: 'NASA / JHUAPL / SwRI / USGS · New Horizons' },
+    colorDescription: 'New Horizons 300 m LORRI mosaic with cool-gray water ice and reconstructed reddish-brown Mordor Macula north polar tholin cap across the observed 66%; southern-winter darkness uses smooth neutral fill. Measured stereo DEM covers ~46% (encounter hemisphere); unobserved gaps are smoothly completed. Fine detail is generated.',
+    terrainDescription: 'New Horizons 300 m stereo DEM (~46% measured) & smoothly completed unobserved gaps',
+  },
+  miranda: {
+    id: 'miranda', generatedDetail: true, originalColorWidth: 2048, compactColorWidth: 2048,
+    detail: MIRANDA_DETAIL_PROFILE, cubeColorSampling: true,
+    referenceAxesMeters: [240400, 232900, 234200],
+    fallbackColor: { file: 'miranda-color-reference.png', message: 'Compact color unavailable · showing Voyager 2 Miranda reference' },
+    colorSource: { url: 'https://photojournal.jpl.nasa.gov/catalog/PIA00044', label: 'Voyager 2 southern-hemisphere mosaic with extrapolated north', credit: 'NASA / JPL-Caltech / USGS · Voyager 2' },
+    colorDescription: 'Voyager 2 imaged ~41% of Miranda (southern hemisphere during the 1986 solstice); the unobserved northern hemisphere is smoothly extrapolated from border reflectance. Elevation restores NAIF triaxial axes and IAU named coronae and Verona Rupes (no public global DEM). Fine detail is generated.',
+    terrainDescription: 'NAIF triaxial figure & IAU Verona Rupes / coronae-constrained relief (no public global DEM)',
+  },
+  ariel: {
+    id: 'ariel', generatedDetail: true, originalColorWidth: 2048, compactColorWidth: 2048,
+    detail: ARIEL_DETAIL_PROFILE, cubeColorSampling: true,
+    referenceAxesMeters: [581100, 577700, 577900],
+    fallbackColor: { file: 'ariel-color-reference.png', message: 'Compact color unavailable · showing Voyager 2 Ariel reference' },
+    colorSource: { url: 'https://photojournal.jpl.nasa.gov/catalog/PIA00041', label: 'Voyager 2 southern-hemisphere mosaic with extrapolated north', credit: 'NASA / JPL-Caltech / USGS · Voyager 2' },
+    colorDescription: 'Voyager 2 imaged ~38% of Ariel (southern hemisphere during the 1986 solstice); the unobserved northern hemisphere is smoothly extrapolated from border reflectance. Elevation restores NAIF triaxial axes and IAU named chasmata and craters (no public global DEM). Fine detail is generated.',
+    terrainDescription: 'NAIF triaxial figure & IAU chasmata-constrained relief (no public global DEM)',
+  },
+  umbriel: {
+    id: 'umbriel', generatedDetail: true, originalColorWidth: 2048, compactColorWidth: 2048,
+    detail: UMBRIEL_DETAIL_PROFILE, cubeColorSampling: true,
+    fallbackColor: { file: 'umbriel-color-reference.png', message: 'Compact color unavailable · showing Voyager 2 Umbriel reference' },
+    colorSource: { url: 'https://photojournal.jpl.nasa.gov/catalog/PIA00040', label: 'Voyager 2 southern-hemisphere mosaic with extrapolated north', credit: 'NASA / JPL-Caltech / USGS · Voyager 2' },
+    colorDescription: 'Voyager 2 imaged ~40% of Umbriel (southern hemisphere), preserving Wunda’s bright floor ring against dark slate-gray terrain with gentle visibility lift; the unobserved northern hemisphere is smoothly extrapolated. Elevation stamps IAU named craters plus seeded cratered plains (no public global DEM).',
+    terrainDescription: 'IAU crater-constrained relief & seeded ancient plains (no public global DEM)',
+  },
+  titania: {
+    id: 'titania', generatedDetail: true, originalColorWidth: 2048, compactColorWidth: 2048,
+    detail: TITANIA_DETAIL_PROFILE, cubeColorSampling: true,
+    fallbackColor: { file: 'titania-color-reference.png', message: 'Compact color unavailable · showing Voyager 2 Titania reference' },
+    colorSource: { url: 'https://photojournal.jpl.nasa.gov/catalog/PIA00039', label: 'Voyager 2 southern-hemisphere mosaic with extrapolated north', credit: 'NASA / JPL-Caltech / USGS · Voyager 2' },
+    colorDescription: 'Voyager 2 imaged ~37% of Titania (southern hemisphere during the 1986 solstice); the unobserved northern hemisphere is smoothly extrapolated. Elevation stamps IAU Messina Chasmata, Rousillon Rupes, and named basins like Gertrude (no public global DEM). Fine detail is generated.',
+    terrainDescription: 'IAU Messina Chasmata & basin-constrained relief (no public global DEM)',
+  },
+  oberon: {
+    id: 'oberon', generatedDetail: true, originalColorWidth: 2048, compactColorWidth: 2048,
+    detail: OBERON_DETAIL_PROFILE, cubeColorSampling: true,
+    fallbackColor: { file: 'oberon-color-reference.png', message: 'Compact color unavailable · showing Voyager 2 Oberon reference' },
+    colorSource: { url: 'https://photojournal.jpl.nasa.gov/catalog/PIA00034', label: 'Voyager 2 southern-hemisphere mosaic with extrapolated north', credit: 'NASA / JPL-Caltech / USGS · Voyager 2' },
+    colorDescription: 'Voyager 2 imaged ~38% of Oberon (southern hemisphere), preserving dark-floored basins like Hamlet and subtle reddish-gray icy tint; the unobserved northern hemisphere is smoothly extrapolated. Elevation stamps IAU Mommur Chasma and named craters (no public global DEM). Fine detail is generated.',
+    terrainDescription: 'IAU Mommur Chasma & crater-constrained relief (no public global DEM)',
+  },
+  triton: {
+    id: 'triton', generatedDetail: true, originalColorWidth: 4096,
+    detail: TRITON_DETAIL_PROFILE, cubeColorSampling: true,
+    fallbackColor: { file: 'triton-color-reference.png', message: 'Compact color unavailable · showing Voyager 2 Triton reference' },
+    colorSource: { url: 'https://astrogeology.usgs.gov/search/map/triton_voyager2_global_color_mosaic_600m', label: 'Voyager 2 600 m color mosaic with extrapolated north', credit: 'NASA / JPL-Caltech / USGS · Voyager 2' },
+    colorDescription: 'USGS Voyager 2 600 m color mosaic (~61% observed across southern cap and encounter latitudes) with restrained visible-reflectance balance from Voyager’s orange/green/violet filters; unobserved northern winter latitudes are smoothly extrapolated. Elevation models low-relief cantaloupe terrain and IAU named landforms (no public global DEM).',
+    terrainDescription: 'IAU nomenclature & cantaloupe-terrain constrained relief (no public global DEM)',
   },
 } as const satisfies Partial<Record<BodyId, SolidSurfaceProfile>>
 

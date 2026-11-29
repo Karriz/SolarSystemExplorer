@@ -1,9 +1,19 @@
 import { Vector3 } from 'three'
 
-export type CameraSurface = { center: Vector3; radius: number }
+export type CameraSurface = { center: Vector3; radius: number; clearance?: number }
 export const SURFACE_CLEARANCE_METERS = 100
+export const MIN_SMALL_BODY_CLEARANCE_METERS = 8
 // Scene coordinates use astronomical units.
 export const SURFACE_CLEARANCE = SURFACE_CLEARANCE_METERS / 149_597_870_700
+
+/** Adaptive surface clearance in AU: 100 m on planets and major moons
+ * (R >= 667 m), scaling smoothly down to 15% of body radius (floor 8 m)
+ * on sub-kilometer asteroids and comets so close inspection stays possible. */
+export function surfaceClearanceFor(radiusAu: number): number {
+  const radiusMeters = radiusAu * 149_597_870_700
+  const meters = Math.min(SURFACE_CLEARANCE_METERS, Math.max(MIN_SMALL_BODY_CLEARANCE_METERS, radiusMeters * 0.15))
+  return meters / 149_597_870_700
+}
 
 // Keep both the camera and its path outside the globe, even when the orbit
 // target has moved off-center through panning or zoom-to-cursor.
@@ -33,9 +43,9 @@ export function constrainCamera(
     }
     position.copy(previous).addScaledVector(movement, fraction)
   }
-  for (const { center, radius } of surfaces) {
+  for (const { center, radius, clearance } of surfaces) {
     const offset = position.clone().sub(center)
-    const safeRadius = radius + SURFACE_CLEARANCE
+    const safeRadius = radius + (clearance ?? surfaceClearanceFor(radius))
     if (offset.lengthSq() < safeRadius * safeRadius) {
       if (offset.lengthSq() === 0) offset.copy(position).sub(target)
       if (offset.lengthSq() === 0) offset.set(0, 0, 1)
@@ -48,5 +58,5 @@ export function constrainCamera(
   for (const { center, radius } of surfaces) {
     altitude = Math.min(altitude, position.distanceTo(center) - radius)
   }
-  return Math.max(1e-12, Math.min(1, altitude * .1))
+  return Math.max(1e-13, Math.min(1, altitude * .1))
 }

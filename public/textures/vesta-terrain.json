@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "body": "vesta",
+  "referenceRadiusMeters": 262700,
+  "width": 8192,
+  "height": 4096,
+  "scaleMeters": 2,
+  "minHeightMeters": -50752.8125,
+  "maxHeightMeters": 30302.5,
+  "measuredElevationFraction": 1.0,
+  "coverageMeaning": "100% global Dawn Framing Camera HAMO stereo DTM including real triaxial figure (289 x 280 x 229 km) and Rheasilvia basin.",
+  "preparedSha256": "de00bbb28b58f3e86b479d376a4358e5ffe0c67a23b7e8f27c5b6debada1d567",
+  "sourceUrl": "https://astrogeology.usgs.gov/search/map/vesta_dawn_hamo_dtm_dlr_global_48ppd",
+  "sourceFiles": {
+    "dem.tif": {
+      "url": "https://asc-pds-services.s3.us-west-2.amazonaws.com/mosaic/Vesta_Dawn_HAMO_DTM_DLR_Global_48ppd.tif",
+      "bytes": 597266585,
+      "sha256": "a5d7b2a4101a31900b205ccfd12a4bdb84ad44bc5ac77de78dd89d6237bc5da8"
+    },
+    "mosaic.tif": {
+      "url": "https://asc-pds-services.s3.us-west-2.amazonaws.com/mosaic/Vesta_Dawn_FC_HAMO_Mosaic_Global_74ppd.tif",
+      "bytes": 356659263,
+      "sha256": "e7a5dab2924ed590947230e70b11fd42e61e6582f94c01180ddb64b3a9f86ff4"
+    },
+    "nomenclature.zip": {
+      "url": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/VESTA_nomenclature_center_pts.zip",
+      "bytes": 314564,
+      "sha256": "b8f7aac237221a902a886dc20bce51dbfc38c1f1224c7634b07ff06d19d9d6b7"
+    }
+  }
+}

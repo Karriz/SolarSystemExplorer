@@ -34,6 +34,12 @@ export function configureAtmosphericLighting(material: THREE.Material, state: At
       #include <lights_physical_fragment>`)
     // Expand this one chunk so both point and shadowed directional sunlight
     // receive the SAME transmission before their BRDF/specular evaluation.
+    if (profile.id === 'earth' && shader.fragmentShader.includes('totalEmissiveRadiance+=earthCityLights;')) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        'totalEmissiveRadiance+=earthCityLights;',
+        'earthCityLights *= (1.0 - 0.72 * atmEarthCloudDensity(atmSurfacePoint, 1000.0) * atmEnabled);\n      totalEmissiveRadiance+=earthCityLights;',
+      )
+    }
     let lights: string = THREE.ShaderChunk.lights_fragment_begin
     const cloudShadow = profile.id === 'earth' ? ' * mix(1.0, atmEarthCloudShadow(atmSurfacePoint), atmEnabled)' : ''
     lights = lights.replaceAll('RE_Direct( directLight,', `directLight.color *= mix(vec3(1.0),atmSunTransmission(atmSurfacePoint),atmEnabled)${cloudShadow};\nRE_Direct( directLight,`)

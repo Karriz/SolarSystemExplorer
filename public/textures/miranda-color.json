@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "body": "miranda",
+  "width": 2048,
+  "height": 1024,
+  "observedFraction": 0.4046,
+  "source": "JPL/USGS Voyager 2 monochrome southern-hemisphere mosaic with calibrated geometric albedo and subtle spectrophotometric tint: Neutral icy-gray surface (p_V ~ 0.32) with bright Inverness Corona chevron and dark banded rift terrain from Voyager 2 southern-hemisphere mosaic; unobserved northern hemisphere smoothly extrapolated",
+  "longitude": "east-positive-minus180-to180",
+  "observedPercentiles": [
+    0.1247718408703804,
+    0.20863685011863708,
+    0.3515326976776123,
+    0.5209956765174866
+  ],
+  "linearLuminanceRange": [
+    0.13858585059642792,
+    0.5657731890678406
+  ],
+  "limitations": "Voyager 2 observed only 40.5% of Miranda (southern hemisphere during the Jan 1986 Uranian solstice). The unobserved northern hemisphere is smoothly extrapolated from observed border reflectance with subtle procedural texture. Reconstructed visible appearance, not calibrated global visible RGB. No height inferred from brightness.",
+  "deliveredSha256": "610891bff1d0734e9e99040a780740db4df420ed5fdc2827c8a094ae5ea24991",
+  "bytes": 1081022
+}

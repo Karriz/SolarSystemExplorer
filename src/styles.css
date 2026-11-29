@@ -20,6 +20,11 @@
 .body-row-wrap .body-row{flex:1;min-width:0}
 .moon-toggle{flex:none;height:28px;padding:0 7px;margin-right:4px;border:0;border-radius:4px;background:transparent;color:#6e92a3;display:flex;align-items:center;gap:3px;font-size:9px;font-weight:700}
 .moon-toggle:hover{color:#d8edf2;background:rgba(157,204,222,.1)}
+.moon-show-all{width:calc(100% - 34px);margin:2px 0 6px 34px;padding:5px 9px;border:1px solid rgba(152,199,215,.16);border-radius:4px;background:rgba(139,188,205,.06);color:#8cb7c7;font-size:10px;font-weight:600;text-align:left}
+.moon-show-all:hover{background:rgba(139,188,205,.14);color:#d7eef4;border-color:rgba(169,220,223,.32)}
+.moon-show-all-note{margin:4px 0 6px 34px;font-size:10px;color:#7fa0b0}
+.minor-moon-row{height:40px}
+.minor-moon-icon{width:11px;height:11px;margin:0 4px}
 .nav-category{margin-top:14px;padding-top:10px;border-top:1px solid rgba(174,207,220,.1)}
 .nav-category-toggle{width:100%;border:0;background:transparent;color:#84a9ba;padding:4px 10px 8px;display:flex;align-items:center;justify-content:space-between;font-size:9px;font-weight:700;letter-spacing:.16em}
 .nav-category-toggle:hover{color:#d5ecf2}

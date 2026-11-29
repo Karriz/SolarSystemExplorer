@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "body": "oberon",
+  "width": 2048,
+  "height": 1024,
+  "observedFraction": 0.3768,
+  "source": "JPL/USGS Voyager 2 monochrome southern-hemisphere mosaic with calibrated geometric albedo and subtle spectrophotometric tint: Dark subtly reddish-tan heavily cratered icy surface (p_V ~ 0.23) preserving dark-floored craters (Hamlet, Othello) and bright ejecta rays from Voyager 2 southern-hemisphere mosaic; unobserved northern hemisphere smoothly extrapolated",
+  "longitude": "east-positive-minus180-to180",
+  "observedPercentiles": [
+    0.06301002949476242,
+    0.18447498977184296,
+    0.5088814496994019,
+    0.9646862745285034
+  ],
+  "linearLuminanceRange": [
+    0.10444444417953491,
+    0.47591835260391235
+  ],
+  "limitations": "Voyager 2 observed only 37.7% of Oberon (southern hemisphere during the Jan 1986 Uranian solstice). The unobserved northern hemisphere is smoothly extrapolated from observed border reflectance with subtle procedural texture. Reconstructed visible appearance, not calibrated global visible RGB. No height inferred from brightness.",
+  "deliveredSha256": "2f4f323fde0ae780b11b9e1d9aa4fba81a6e7681018ea321037f7b6aeb9cb553",
+  "bytes": 836136
+}

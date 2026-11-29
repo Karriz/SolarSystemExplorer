@@ -60,6 +60,33 @@ export function fitTerrainShadow(light: THREE.DirectionalLight, camera: THREE.Pe
   return { points, reach }
 }
 
+/** Fit a tight directional shadow frustum around an irregular small body
+ * (asteroid, comet nucleus, or irregular moon) from 75 m to 256 km scales so
+ * bilobed necks and deep craters cast crisp real-time self-shadows. */
+export function fitSmallBodyShadow(
+  light: THREE.DirectionalLight,
+  bodyCenter: THREE.Vector3,
+  maxRadiusAu: number,
+  sunlight: THREE.Vector3,
+) {
+  const half = Math.max(maxRadiusAu * 1.18, 1e-11)
+  const up = Math.abs(sunlight.y) > .95 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0)
+  light.target.position.copy(bodyCenter)
+  light.position.copy(bodyCenter).addScaledVector(sunlight, maxRadiusAu * 1.55)
+  const shadow = light.shadow.camera
+  shadow.up.copy(up)
+  shadow.left = -half
+  shadow.right = half
+  shadow.bottom = -half
+  shadow.top = half
+  shadow.near = maxRadiusAu * 0.15
+  shadow.far = maxRadiusAu * 3.05
+  shadow.updateProjectionMatrix()
+  light.shadow.bias = -0.00045
+  light.shadow.normalBias = maxRadiusAu * 0.011
+  return { half, near: shadow.near, far: shadow.far }
+}
+
 /** Fade finite coverage and compensate PCF depth comparisons for the receiver
  * slope, so wider ground coverage doesn't introduce striped self-shadowing. */
 export function configureTerrainShadowFade(material: THREE.Material) {

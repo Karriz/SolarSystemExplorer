@@ -143,12 +143,20 @@ test('universal elliptical Kepler solver and inclined satellite orbit helper sta
 })
 
 test('unified body registry organizes categories and parent-moon relationships consistently', () => {
-  assert.equal(bodyDescriptors.length, 21)
+  assert.equal(bodyDescriptors.length, 66)
   assert.equal(bodiesByCategory('star').length, 1)
   assert.equal(bodiesByCategory('planet').length, 8)
-  assert.equal(bodiesByCategory('moon').length, 12)
-  assert.deepEqual(moonsOf('jupiter').map(m => m.id), ['io', 'europa', 'ganymede', 'callisto'])
-  assert.deepEqual(moonsOf('saturn').map(m => m.id), ['mimas', 'enceladus', 'tethys', 'dione', 'rhea', 'titan', 'iapetus'])
+  assert.equal(bodiesByCategory('dwarf-planet').length, 2)
+  assert.equal(bodiesByCategory('asteroid').length, 15)
+  assert.equal(bodiesByCategory('comet').length, 11)
+  assert.equal(bodiesByCategory('moon').length, 29)
+  assert.deepEqual(moonsOf('mars').map(m => m.id), ['phobos', 'deimos'])
+  assert.deepEqual(moonsOf('jupiter').map(m => m.id), ['amalthea', 'thebe', 'io', 'europa', 'ganymede', 'callisto'])
+  assert.deepEqual(moonsOf('saturn').map(m => m.id), ['janus', 'epimetheus', 'mimas', 'enceladus', 'tethys', 'dione', 'rhea', 'titan', 'hyperion', 'iapetus', 'phoebe'])
+  assert.deepEqual(moonsOf('uranus').map(m => m.id), ['miranda', 'ariel', 'umbriel', 'titania', 'oberon'])
+  assert.deepEqual(moonsOf('neptune').map(m => m.id), ['proteus', 'triton'])
+  assert.deepEqual(moonsOf('didymos').map(m => m.id), ['dimorphos'])
+  assert.deepEqual(moonsOf('pluto').map(m => m.id), ['charon'])
 })
 
 test('cube terrain shares one material per LOD level and passes exact vertex spacing for seamless relief handoff', async t => {
@@ -208,4 +216,32 @@ test('cube terrain shares one material per LOD level and passes exact vertex spa
   const childMeshes = [...layer.nodes.values()].filter(n => n.address.z >= 1 && n.mesh).map(n => n.mesh)
   assert.ok(childMeshes.length > 0, 'expected z>=1 tiles to build at close range')
   assert.ok(childMeshes.every(m => m.material.visible === true), 'z>=1 materials must never inherit hidden base.visible=false')
+})
+
+test('AtmosphereRenderPipeline keeps OutputPass sampler count well below WebGL 16-unit limit with 5+ atmospheres', async () => {
+  const { AtmosphereRenderPipeline } = await import('../src/AtmosphereRenderPipeline.ts')
+  const { atmosphereBodyOrder } = await import('../src/atmosphereProfiles.ts')
+  const mockRenderer = {
+    getContext: () => ({ getInternalformatParameter: () => new Int32Array([0]), checkFramebufferStatus: () => 36053 }),
+    extensions: { has: () => false },
+    getDrawingBufferSize: (v) => v.set(800, 600),
+    getSize: (v) => v.set(800, 600),
+    getRenderTarget: () => null,
+    setRenderTarget: () => {},
+    info: { autoReset: true, reset: () => {} },
+    render: () => {},
+  }
+  const pipeline = new AtmosphereRenderPipeline(mockRenderer, { forceDirect: true })
+  try {
+    assert.ok(atmosphereBodyOrder.length >= 5)
+    for (const id of atmosphereBodyOrder) assert.ok(pipeline.atmospheres[id], `missing atmosphere renderer for ${id}`)
+    const fs = pipeline.output.material.fragmentShader
+    const samplers = [...fs.matchAll(/uniform\s+sampler2D\s+(\w+)\s*;/g)].map(m => m[1])
+    // Leave generous headroom for tDiffuse + solarDepth under WebGL2 MAX_TEXTURE_IMAGE_UNITS = 16.
+    assert.ok(samplers.length <= 12, `OutputPass declared ${samplers.length} sampler2D uniforms (${samplers.join(', ')}), risking WebGL 16-unit link failure`)
+    assert.equal(samplers.filter(s => s.includes('Depth')).length, 1, 'all atmosphere slots must share one atmSceneDepth sampler')
+    assert.ok(fs.includes('atmSlot1_Composite') && fs.includes('atmSlot2_Composite'))
+  } finally {
+    pipeline.dispose()
+  }
 })

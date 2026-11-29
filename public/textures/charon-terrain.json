@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "body": "charon",
+  "referenceRadiusMeters": 606000,
+  "width": 8192,
+  "height": 4096,
+  "scaleMeters": 1,
+  "minHeightMeters": -14128.75,
+  "maxHeightMeters": 6905.25,
+  "measuredElevationFraction": 0.4432929655986077,
+  "coverageMeaning": "New Horizons 300 m stereo DEM covers ~46% of spherical area (encounter & northern hemisphere); unobserved far-side and southern-winter regions use smooth conservative cratered-ice fill.",
+  "preparedSha256": "a7103ec56e579afbaa4e3d952a236ba8c2861724d49535d79a5c4528fc81a09e",
+  "sourceUrl": "https://astrogeology.usgs.gov/search/map/charon_new_horizons_global_dem_300m",
+  "sourceFiles": {
+    "dem.tif": {
+      "url": "https://asc-pds-services.s3.us-west-2.amazonaws.com/mosaic/Charon_NewHorizons_Global_DEM_300m_Jul2017_16bit.tif",
+      "bytes": 161176369,
+      "sha256": "4496de98a9b682fd3440da616ef7f5adfbc315b438e4d18833ae3a843eb41bcc"
+    },
+    "mosaic.tif": {
+      "url": "https://asc-pds-services.s3.us-west-2.amazonaws.com/mosaic/Charon_NewHorizons_Global_Mosaic_300m_Jul2017_8bit.tif",
+      "bytes": 80613890,
+      "sha256": "4a874809e0a33a851cd026b8e4647f5875ed15807e677d413812367509564b00"
+    },
+    "color.jpg": {
+      "url": "https://assets.science.nasa.gov/content/dam/science/psd/photojournal/pia/pia20/pia20200/PIA20200.jpg",
+      "bytes": 1377947,
+      "sha256": "ad4a70571479712f7ebae11c2c228580399ea2ad56d0bc4bbd0ee24468dcfdd9"
+    },
+    "nomenclature.zip": {
+      "url": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/CHARON_nomenclature_center_pts.zip",
+      "bytes": 76458,
+      "sha256": "fb5733ed826ceb55bb79e628771c26c4b23bd924bd8a60c68994d5e04e7bc10c"
+    }
+  }
+}

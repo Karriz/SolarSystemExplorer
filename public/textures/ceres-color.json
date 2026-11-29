@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "body": "ceres",
+  "width": 4096,
+  "height": 2048,
+  "source": "Dawn FC 20 ppd global monochrome mosaic calibrated to Ceres ~0.09 geometric albedo and bright Occator carbonate faculae",
+  "longitude": "east-positive-minus180-to180",
+  "observedFraction": 0.9964825920607839,
+  "monoPercentiles": [
+    31.0,
+    131.0,
+    178.0,
+    208.0
+  ],
+  "linearLuminanceRange": [
+    0.041579995304346085,
+    0.7723678350448608
+  ],
+  "limitations": "Reconstructed near-neutral visible reflectance from Dawn clear-filter mosaic; not calibrated multi-band RGB.",
+  "deliveredSha256": "90a85e1846912576a65b39b5393736b7a28955fe3014b3f0ff23c5f892cccf6f",
+  "bytes": 5598552
+}

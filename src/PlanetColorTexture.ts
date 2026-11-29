@@ -34,7 +34,7 @@ export class PlanetColorTexture {
         imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none',
       })
       if (this.disposed || request.signal.aborted || this.request !== request) { bitmap.close(); return null }
-      const width=mode==='original'?profile.originalColorWidth:4096
+      const width = mode === 'original' ? profile.originalColorWidth : (profile.compactColorWidth ?? 4096)
       if (bitmap.width !== width || bitmap.height !== width/2) { bitmap.close(); throw Error('Invalid planet color dimensions') }
       const texture = new THREE.Texture(bitmap)
       texture.colorSpace = THREE.SRGBColorSpace

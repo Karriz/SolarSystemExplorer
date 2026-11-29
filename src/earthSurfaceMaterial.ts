@@ -8,6 +8,7 @@ export const EARTH_DETAIL_PROFILE: SurfaceDetailProfile = { radiusMeters: 637100
 export const GLOBAL_SHORE_DISTANCE = 4
 export type EarthMaterialState = {
   global: { value: THREE.Texture }; globalReady: { value: number }; globalHasDistance?: { value: number }; time: { value: number }
+  night?: { value: THREE.Texture }; nightReady?: { value: number }; sunDir?: { value: THREE.Vector3 }
 }
 export function earthMaskBinding() { return { map: { value: null as THREE.Texture | null }, surface: { value: null as THREE.Texture | null }, active: { value: 0 }, width: { value: MASK_WIDTH }, transform: { value: new THREE.Vector4() } } }
 export type EarthMaskBinding = ReturnType<typeof earthMaskBinding>
@@ -40,13 +41,22 @@ export function configureEarthSurfaceMaterial(material: THREE.Material, state: S
     // otherwise the longitude jumps to Greenwich for one pixel at the seam.
     shader.fragmentShader = shader.fragmentShader.replace('atan(-p.z,p.x)',
       '(p.x<0.0 && abs(p.z)<abs(p.x)*1.0e-7 ? (p.z>=0.0 ? -3.14159265359 : 3.14159265359) : atan(-p.z,p.x))')
-    Object.assign(shader.uniforms, { earthGlobal: earth.global, earthGlobalReady: earth.globalReady, earthGlobalHasDistance: earth.globalHasDistance ?? { value: 0 }, earthTime: earth.time })
+    Object.assign(shader.uniforms, {
+      earthGlobal: earth.global,
+      earthGlobalReady: earth.globalReady,
+      earthGlobalHasDistance: earth.globalHasDistance ?? { value: 0 },
+      earthTime: earth.time,
+      earthNightMap: earth.night ?? earth.global,
+      earthNightReady: earth.nightReady ?? { value: 0 },
+      earthSunDir: earth.sunDir ?? { value: new THREE.Vector3(1, 0, 0) },
+    })
     if (binding) Object.assign(shader.uniforms, { earthMask: binding.map, earthSurface: binding.surface, earthMaskActive: binding.active, earthMaskTransform: binding.transform, earthMaskWidth: binding.width })
     if (binding) configureEarthMaskProjection(shader, binding)
     shader.vertexShader = `varying float vEarthDistance;\n${shader.vertexShader}`
     shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', `#include <uv_vertex>
       vEarthDistance = distance(position + moonOrigin, moonCamera) * moonMetersPerUnit;`)
     shader.fragmentShader = `uniform sampler2D earthGlobal; uniform float earthGlobalReady; uniform float earthGlobalHasDistance; uniform float earthTime;
+      uniform sampler2D earthNightMap; uniform float earthNightReady; uniform vec3 earthSunDir;
       varying float vEarthDistance;
       ${binding ? 'uniform sampler2D earthMask; uniform sampler2D earthSurface; uniform float earthMaskActive; uniform float earthMaskWidth; varying vec2 vEarthMaskUv;' : ''}
       ${shader.fragmentShader}`
@@ -132,8 +142,19 @@ export function configureEarthSurfaceMaterial(material: THREE.Material, state: S
       normal=normalize(mix(normal,waterNormal,earthWater));
       float surfaceLiquidWeight=earthWater;
       float surfaceLiquidF0=0.02;
+      vec3 earthCityLights=vec3(0.0);
+      if(earthNightReady>0.5) {
+        float earthNightFactor=smoothstep(0.08,-0.14,dot(earthDir,normalize(earthSunDir)));
+        if(earthNightFactor>0.001) {
+          vec3 cityTex=textureGrad(earthNightMap,earthGlobalUv,earthGlobalDx,earthGlobalDy).rgb;
+          float orbitScale=mix(0.35,1.0,smoothstep(15000.0,120000.0,vEarthDistance));
+          earthCityLights=cityTex*(earthNightFactor*orbitScale*1.65)*(1.0-earthWater*0.85);
+        }
+      }
       #include <lights_physical_fragment>`)
+    shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+      totalEmissiveRadiance+=earthCityLights;`)
   }
-  material.customProgramCacheKey = () => `${previousKey}/earth-coverage-v4/${binding ? 'patch' : 'global'}`
+  material.customProgramCacheKey = () => `${previousKey}/earth-coverage-v6/${binding ? 'patch' : 'global'}`
   return shade
 }

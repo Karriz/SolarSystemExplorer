@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "file": "small-bodies.json.gz",
+  "count": 30825,
+  "observedDiameterCount": 17547,
+  "observedTaxonomyCount": 1909,
+  "rawBytes": 3938897,
+  "gzipBytes": 1181490,
+  "sha256": "0e3859d09d0bb813746a7fe02e4d56e6005af6cea905ec5809c6c9880c1e5b15",
+  "source": "NASA/JPL Small-Body Database (SBDB) Query API",
+  "url": "https://ssd-api.jpl.nasa.gov/sbdb_query.api",
+  "limitations": "Orbits use osculating J2000 ecliptic elements from JPL SBDB; sizes/albedos/spectral colors come from SBDB measurements where flagged and dynamical-region priors otherwise. 3D shapes for catalog-only entries are deterministically generated from SPK-ID, size, and spin period."
+}

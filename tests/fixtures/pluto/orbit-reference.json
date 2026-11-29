@@ -1,0 +1,54 @@
+{
+  "source": "JPL Horizons, target 999, center 500@10, ECLIPTIC vectors, AU-D, retrieved 2026-11-29",
+  "url": "https://ssd.jpl.nasa.gov/api/horizons.api",
+  "timeConvention": "Reference states use TDB; tests use the same Julian number as approximate UTC, consistent with the visual model.",
+  "j2000Elements": {
+    "e": 0.2494484952274253,
+    "q": 29.70026988140863,
+    "iDeg": 17.23565301572196,
+    "omegaNodeDeg": 110.03993995362,
+    "argPeriDeg": 115.178665976094,
+    "meanMotionDegPerDay": 0.003959444244668256,
+    "meanAnomalyDeg": 14.14365453678677,
+    "a": 39.57126152242962,
+    "periodDays": 90921.85108674582
+  },
+  "samples": [
+    {
+      "date": "1900-01-01T12:00:00+00:00",
+      "julianDateTDB": 2415021.0,
+      "positionJ2000EclipticAu": [
+        10.296058773232,
+        45.14582672219278,
+        -7.81357918653435
+      ]
+    },
+    {
+      "date": "2000-01-01T12:00:00+00:00",
+      "julianDateTDB": 2451545.0,
+      "positionJ2000EclipticAu": [
+        -9.875347258580963,
+        -27.95878609745811,
+        5.850454132132248
+      ]
+    },
+    {
+      "date": "2026-11-15T12:00:00+00:00",
+      "julianDateTDB": 2461360.0,
+      "positionJ2000EclipticAu": [
+        20.08602207667126,
+        -29.32158086902333,
+        -2.671754136893568
+      ]
+    },
+    {
+      "date": "2049-12-31T12:00:00+00:00",
+      "julianDateTDB": 2469807.0,
+      "positionJ2000EclipticAu": [
+        37.45425715641777,
+        -15.13390549941221,
+        -9.214399038540991
+      ]
+    }
+  ]
+}

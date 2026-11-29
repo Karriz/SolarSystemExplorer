@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "body": "pluto",
+  "referenceRadiusMeters": 1188300,
+  "width": 8192,
+  "height": 4096,
+  "scaleMeters": 1,
+  "minHeightMeters": -4095.5556640625,
+  "maxHeightMeters": 6376.888671875,
+  "measuredElevationFraction": 0.4525809254114636,
+  "coverageMeaning": "New Horizons 300 m stereo DEM covers ~46% of spherical area (encounter & northern hemisphere); unobserved far-side and southern-winter regions use smooth conservative cratered-ice fill.",
+  "preparedSha256": "382b66476c8ae96b0b359082e8be642d2a401252072c47e7162da44ae87de721",
+  "sourceUrl": "https://astrogeology.usgs.gov/search/map/pluto_new_horizons_global_dem_300m",
+  "sourceFiles": {
+    "dem.tif": {
+      "url": "https://asc-pds-services.s3.us-west-2.amazonaws.com/mosaic/Pluto_NewHorizons_Global_DEM_300m_Jul2017_16bit.tif",
+      "bytes": 619512743,
+      "sha256": "259b3e962540285f9833b13b4ad28c6b38aadb68300a52d733990b4b8870a640"
+    },
+    "mosaic.tif": {
+      "url": "https://asc-pds-services.s3.us-west-2.amazonaws.com/mosaic/Pluto_NewHorizons_Global_Mosaic_300m_Jul2017_8bit.tif",
+      "bytes": 309806463,
+      "sha256": "592b7fb0f88cafa0bedf9f33bb71e983952a250ee8577edf2abfe814b473356b"
+    },
+    "color.jpg": {
+      "url": "https://assets.science.nasa.gov/content/dam/science/psd/photojournal/pia/pia11/pia11707/PIA11707.jpg",
+      "bytes": 1423389,
+      "sha256": "e36f3daa1b3b0e911418ff830ddccf8b63e10a082c6ccc96eb7d8170991962d6"
+    },
+    "color2.jpg": {
+      "url": "https://assets.science.nasa.gov/content/dam/science/psd/photojournal/pia/pia20/pia20201/PIA20201.jpg",
+      "bytes": 1409995,
+      "sha256": "9ebab732eb562a5ac94bb50d4039b474ba0040ea023674277e3f289cc45c9605"
+    },
+    "nomenclature.zip": {
+      "url": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/PLUTO_nomenclature_center_pts.zip",
+      "bytes": 228401,
+      "sha256": "ce264d008e2e4d67f0d0519a59d5d779a376a99b4232fa59ee43b1e483a19deb"
+    }
+  }
+}

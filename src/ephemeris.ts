@@ -16,11 +16,11 @@ export type Vec3 = { x: number; y: number; z: number }
 type Elements = { base: number[]; rate: number[] }
 
 /** Osculating J2000 ecliptic Keplerian elements (AU and degrees) for dwarf planets,
- * asteroids and periodic comets. */
+ * asteroids, periodic comets (0 <= e < 1), and hyperbolic interstellar objects (e > 1). */
 export type HeliocentricElements = {
-  /** Semimajor axis (AU). */
+  /** Semimajor axis (AU; negative for hyperbolic orbits, or computed from q/(1-e)). */
   a: number
-  /** Eccentricity (0 <= e < 1). */
+  /** Eccentricity (0 <= e < 1 elliptical, e > 1 hyperbolic). */
   e: number
   /** Inclination to J2000 ecliptic (deg). */
   i: number
@@ -28,10 +28,14 @@ export type HeliocentricElements = {
   om: number
   /** Argument of perihelion (deg). */
   w: number
-  /** Mean anomaly at epoch (deg). */
+  /** Mean anomaly at epoch (deg; optional when tpJd is given). */
   ma: number
   /** Epoch Julian Date (defaults to J2000 = 2451545.0). */
   epochJd?: number
+  /** Perihelion distance (AU; optional for elliptical, recommended for hyperbolic). */
+  q?: number
+  /** Time of perihelion passage (Julian Date TDB; used directly when provided). */
+  tpJd?: number
 }
 
 /** General parent-relative inclined/eccentric Keplerian satellite orbit referenced
@@ -62,21 +66,39 @@ export type KeplerianSatelliteOrbit = {
 
 const DEG = Math.PI / 180
 const AU_KM = 149_597_870.7
-const GAUSS_K_DEG_PER_DAY = 0.9856076686 // sqrt(GM_sun) in deg/day at 1 AU
+const GAUSS_K_RAD_PER_DAY = 0.01720209895 // sqrt(GM_sun) in rad/day at 1 AU
+const GAUSS_K_DEG_PER_DAY = GAUSS_K_RAD_PER_DAY / DEG
 
 export const satellitePeriods: Partial<Record<BodyId, number>> = {
   moon: 27.321661,
+  phobos: 360 / 1128.8445850,
+  deimos: 360 / 285.1618970,
   io: 360 / 203.4889538,
+  amalthea: 360 / 722.6314560,
+  thebe: 360 / 533.700,
   europa: 360 / 101.3747235,
   ganymede: 360 / 50.3176081,
   callisto: 360 / 21.5710715,
+  janus: 360 / 518.2359876,
+  epimetheus: 360 / 518.4907239,
   mimas: 360 / 381.9945550,
   enceladus: 360 / 262.7318996,
   tethys: 360 / 190.6979085,
   dione: 360 / 131.5349316,
   rhea: 360 / 79.6900478,
   titan: 360 / 22.5769768,
+  hyperion: 360 / 16.9199,
   iapetus: 360 / 4.5376693,
+  phoebe: 360 / 0.65355945,
+  miranda: 360 / 254.6906892,
+  ariel: 360 / 142.8356681,
+  umbriel: 360 / 86.8688923,
+  titania: 360 / 41.3514316,
+  oberon: 360 / 26.7394932,
+  proteus: 360 / 320.7654228,
+  triton: 360 / 61.2572637,
+  dimorphos: 11.372 / 24,
+  charon: 360 / 56.3625225,
 }
 
 // Columns: semimajor axis, eccentricity, inclination, mean longitude,
@@ -112,9 +134,26 @@ export function solveEllipticalKepler(meanAnomalyRad: number, e: number): number
   return E
 }
 
-function eclipticToScene(a: number, e: number, incRad: number, nodeRad: number, omegaRad: number, E: number): Vec3 {
-  const xp = a * (Math.cos(E) - e)
-  const yp = a * Math.sqrt(Math.max(0, 1 - e * e)) * Math.sin(E)
+/** Solve Kepler's hyperbolic equation e*sinh(H) - H = M_h for hyperbolic
+ * trajectories (e > 1) using Halley's method. */
+export function solveHyperbolicKepler(meanAnomalyRad: number, e: number): number {
+  const mh = meanAnomalyRad
+  let H = Math.abs(mh) < 5 * e
+    ? Math.asinh(mh / e)
+    : Math.sign(mh) * Math.log(2 * Math.abs(mh) / e + 1.8)
+  for (let i = 0; i < 24; i++) {
+    const sh = Math.sinh(H), ch = Math.cosh(H)
+    const f = e * sh - H - mh
+    const fp = e * ch - 1
+    const fpp = e * sh
+    const delta = f / (fp - 0.5 * f * fpp / fp)
+    H -= delta
+    if (Math.abs(delta) < 1e-12) break
+  }
+  return H
+}
+
+function perifocalToScene(xp: number, yp: number, incRad: number, nodeRad: number, omegaRad: number): Vec3 {
   const co = Math.cos(omegaRad), so = Math.sin(omegaRad)
   const cn = Math.cos(nodeRad), sn = Math.sin(nodeRad)
   const ci = Math.cos(incRad), si = Math.sin(incRad)
@@ -126,14 +165,53 @@ function eclipticToScene(a: number, e: number, incRad: number, nodeRad: number, 
   return { x, y, z }
 }
 
-/** Evaluate heliocentric J2000 scene coordinates from osculating Keplerian elements. */
+function eclipticToScene(a: number, e: number, incRad: number, nodeRad: number, omegaRad: number, E: number): Vec3 {
+  const xp = a * (Math.cos(E) - e)
+  const yp = a * Math.sqrt(Math.max(0, 1 - e * e)) * Math.sin(E)
+  return perifocalToScene(xp, yp, incRad, nodeRad, omegaRad)
+}
+
+/** Evaluate heliocentric J2000 scene coordinates from osculating Keplerian elements
+ * (supports both elliptical 0 <= e < 1 and hyperbolic e > 1 trajectories). */
 export function heliocentricKeplerianPosition(el: HeliocentricElements, date: Date, eccentricOffsetRad = 0): Vec3 {
-  const epoch = el.epochJd ?? 2451545
-  const days = julianDate(date) - epoch
-  const meanMotionDeg = GAUSS_K_DEG_PER_DAY / (el.a * Math.sqrt(el.a))
-  const meanAnomaly = ((el.ma + meanMotionDeg * days) % 360) * DEG
+  const jd = julianDate(date)
+  if (el.e > 1) {
+    const absA = el.q !== undefined ? el.q / (el.e - 1) : Math.abs(el.a)
+    const meanMotionRad = GAUSS_K_RAD_PER_DAY / (absA * Math.sqrt(absA))
+    const mh = el.tpJd !== undefined
+      ? meanMotionRad * (jd - el.tpJd)
+      : el.ma * DEG + meanMotionRad * (jd - (el.epochJd ?? 2451545))
+    const H = solveHyperbolicKepler(mh, el.e) + eccentricOffsetRad
+    const xp = absA * (el.e - Math.cosh(H))
+    const yp = absA * Math.sqrt(el.e * el.e - 1) * Math.sinh(H)
+    return perifocalToScene(xp, yp, el.i * DEG, el.om * DEG, el.w * DEG)
+  }
+  const a = el.q !== undefined && el.a <= 0 ? el.q / (1 - el.e) : el.a
+  const meanMotionDeg = GAUSS_K_DEG_PER_DAY / (a * Math.sqrt(a))
+  const meanAnomaly = el.tpJd !== undefined
+    ? ((meanMotionDeg * (jd - el.tpJd)) % 360) * DEG
+    : ((el.ma + meanMotionDeg * (jd - (el.epochJd ?? 2451545))) % 360) * DEG
   const E = solveEllipticalKepler(meanAnomaly, el.e) + eccentricOffsetRad
-  return eclipticToScene(el.a, el.e, el.i * DEG, el.om * DEG, el.w * DEG, E)
+  return eclipticToScene(a, el.e, el.i * DEG, el.om * DEG, el.w * DEG, E)
+}
+
+/** Evaluate a bounded open hyperbolic trajectory arc (in scene AU) sweeping
+ * from inbound maxRadiusAu through perihelion to outbound maxRadiusAu. */
+export function hyperbolicOrbitPath(el: HeliocentricElements, date: Date, samples = 240, maxRadiusAu = 50): Vec3[] {
+  const absA = el.q !== undefined ? el.q / (el.e - 1) : Math.abs(el.a)
+  const cur = heliocentricKeplerianPosition(el, date)
+  const curR = Math.hypot(cur.x, cur.y, cur.z)
+  const plotR = Math.min(95, Math.max(maxRadiusAu, curR * 1.12))
+  const coshMax = Math.max(1.0001, (plotR / absA + 1) / el.e)
+  const hMax = Math.acosh(coshMax)
+  const inc = el.i * DEG, om = el.om * DEG, w = el.w * DEG
+  const sFactor = Math.sqrt(el.e * el.e - 1)
+  return Array.from({ length: samples }, (_, i) => {
+    const H = -hMax + (2 * hMax * i) / (samples - 1)
+    const xp = absA * (el.e - Math.cosh(H))
+    const yp = absA * sFactor * Math.sinh(H)
+    return perifocalToScene(xp, yp, inc, om, w)
+  })
 }
 
 /** Evaluate parent-relative J2000 scene offset (AU) for a general inclined/eccentric
@@ -173,7 +251,41 @@ export function keplerianSatelliteOffset(orbit: KeplerianSatelliteOrbit, date: D
   }
 }
 
+// Mean / osculating J2000 ecliptic Keplerian elements anchored to JPL Horizons.
+const heliocentricElements: Partial<Record<BodyId, HeliocentricElements>> = {
+  ceres: { a: 2.7673378, e: 0.0788201, i: 10.6478829, om: 80.9006480, w: 73.4012159, ma: 6.4423874 },
+  vesta: { a: 2.3616466, e: 0.0891453, i: 7.1659611, om: 103.7744448, w: 149.9055600, ma: 340.8332060 },
+  pluto: { a: 39.4777182, e: 0.2491800, i: 17.1440117, om: 110.3120124, w: 113.7346828, ma: 14.8739836 },
+  eros: { a: 1.4582779, e: 0.2228472, i: 10.8286135, om: 304.2678260, w: 178.9262236, ma: 151.7763782, epochJd: 2461360.0 },
+  itokawa: { a: 1.3241457, e: 0.2801043, i: 1.6209377, om: 69.0749878, w: 162.8293918, ma: 273.8425868, epochJd: 2461360.0 },
+  bennu: { a: 1.1259208, e: 0.2036708, i: 6.0329897, om: 1.9657976, w: 66.4021297, ma: 204.0465008, epochJd: 2461360.0 },
+  ryugu: { a: 1.1909135, e: 0.1910385, i: 5.8664199, om: 251.2889986, w: 211.6094239, ma: 183.3048700, epochJd: 2461360.0 },
+  didymos: { a: 1.6427403, e: 0.3830972, i: 3.4137718, om: 72.9847658, w: 319.5770760, ma: 335.5283285, epochJd: 2461360.0 },
+  lutetia: { a: 2.4345812, e: 0.1647827, i: 3.0643478, om: 80.8380294, w: 249.8554529, ma: 340.1796739, epochJd: 2461360.0 },
+  steins: { a: 2.3632726, e: 0.1468337, i: 9.9245076, om: 55.2936612, w: 251.4207918, ma: 318.6953248, epochJd: 2461360.0 },
+  arrokoth: { a: 44.0554191, e: 0.0352105, i: 2.4512942, om: 159.0228729, w: 188.2322189, ma: 312.0967334, epochJd: 2461360.0 },
+  apophis: { a: 0.9223300, e: 0.1911795, i: 3.3410903, om: 203.8922988, w: 126.6839684, ma: 352.7996971, epochJd: 2461360.0 },
+  pallas: { a: 2.7692520, e: 0.2307214, i: 34.9344858, om: 172.8875819, w: 310.9976679, ma: 288.3304074, epochJd: 2461360.0 },
+  juno: { a: 2.6709150, e: 0.2556398, i: 12.9872757, om: 169.8090980, w: 247.9011514, ma: 298.7349411, epochJd: 2461360.0 },
+  hygiea: { a: 3.1501973, e: 0.1058608, i: 3.8245412, om: 283.0819880, w: 312.6341313, ma: 279.8690021, epochJd: 2461360.0 },
+  psyche: { a: 2.9259334, e: 0.1356191, i: 3.1017393, om: 149.9554727, w: 230.1118506, ma: 111.0392252, epochJd: 2461360.0 },
+  kleopatra: { a: 2.7953702, e: 0.2501018, i: 13.1150308, om: 215.3044275, w: 179.7652008, ma: 293.4968672, epochJd: 2461360.0 },
+  churyumov: { a: 3.4622495, e: 0.6409081, i: 7.040295, om: 50.135574, w: 12.798250, ma: 8.859927, epochJd: 2457305.5, q: 1.2432656, tpJd: 2457247.58866 },
+  tempel1: { a: 3.1460931, e: 0.5096960, i: 10.473459, om: 68.753115, w: 179.197925, ma: 337.467965, epochJd: 2457475.5, q: 1.5425422, tpJd: 2457603.07151 },
+  hartley2: { a: 3.4756525, e: 0.6935979, i: 13.599468, om: 219.742174, w: 181.321844, ma: 251.782173, epochJd: 2457152.5, q: 1.0649474, tpJd: 2457863.95798 },
+  wild2: { a: 3.4497456, e: 0.5373989, i: 3.237004, om: 136.110221, w: 41.725231, ma: 187.596681, epochJd: 2458808.5, q: 1.5958561, tpJd: 2459929.28458 },
+  borrelly: { a: 3.6069613, e: 0.6379052, i: 29.317423, om: 74.298103, w: 351.863257, ma: 313.129553, epochJd: 2459286.5, q: 1.3060621, tpJd: 2459612.26713 },
+  halley: { a: 17.9286350, e: 0.9679360, i: 162.190530, om: 59.098947, w: 112.241431, ma: 274.382337, epochJd: 2439875.5, q: 0.5748638, tpJd: 2446469.97362 },
+  encke: { a: 2.2182625, e: 0.8470390, i: 11.341323, om: 334.013413, w: 187.281534, ma: 130.204103, epochJd: 2460676.5, q: 0.3393076, tpJd: 2460240.04445 },
+  sw1: { a: 6.0459766, e: 0.0447981, i: 9.364771, om: 312.390917, w: 50.662700, ma: 84.635081, epochJd: 2459866.5, q: 5.7751280, tpJd: 2458589.92591 },
+  oumuamua: { a: -1.2723450, e: 1.2011338, i: 122.741706, om: 24.596910, w: 241.810536, ma: 51.157620, epochJd: 2458080.5, q: 0.2559116, tpJd: 2458006.00732 },
+  borisov: { a: -0.8514923, e: 3.3564758, i: 44.052642, om: 308.147729, w: 209.123686, ma: 34.429470, epochJd: 2458853.5, q: 2.0065209, tpJd: 2458826.05285 },
+  atlas3i: { a: -0.2638835, e: 6.1234674, i: 175.240312, om: 323.025178, w: 128.796943, ma: 2636.109242, epochJd: 2461340.5, q: 1.3519986, tpJd: 2460977.94180 },
+}
+
 function planetPosition(id: BodyId, date: Date, eccentricOffsetRad = 0): Vec3 {
+  const helio = heliocentricElements[id]
+  if (helio) return heliocentricKeplerianPosition(helio, date, eccentricOffsetRad)
   const entry = elements[id]
   const t = (julianDate(date) - 2451545) / 36525
   const [a, e, inclination, longitude, perihelion, node] = entry.base.map((v, i) => v + entry.rate[i] * t)
@@ -182,9 +294,25 @@ function planetPosition(id: BodyId, date: Date, eccentricOffsetRad = 0): Vec3 {
   return eclipticToScene(a, e, inclination * DEG, node * DEG, (perihelion - node) * DEG, E)
 }
 
-// Trace one orbit using uniform eccentric-anomaly steps so eccentric perihelia stay smooth.
-// The first point is exactly the body's current calculated position.
+export function isHyperbolicBody(id: BodyId): boolean {
+  const helio = heliocentricElements[id]
+  return Boolean(helio && helio.e > 1)
+}
+
+/** Instantaneous heliocentric velocity vector in scene coordinates (AU/day). */
+export function heliocentricVelocityAt(id: BodyId, date: Date): Vec3 {
+  const dtMs = 15 * 60 * 1000 // ±15 min central difference
+  const p0 = positionAt(id, new Date(date.getTime() - dtMs))
+  const p1 = positionAt(id, new Date(date.getTime() + dtMs))
+  const dtDays = (2 * dtMs) / 86_400_000
+  return { x: (p1.x - p0.x) / dtDays, y: (p1.y - p0.y) / dtDays, z: (p1.z - p0.z) / dtDays }
+}
+
+// Trace one orbit using uniform eccentric-anomaly steps so eccentric perihelia stay smooth,
+// or an open bounded hyperbolic arc for interstellar visitors (e > 1).
 export function orbitPathAt(id: BodyId, date: Date, samples = 240): Vec3[] {
+  const helio = heliocentricElements[id]
+  if (helio && helio.e > 1) return hyperbolicOrbitPath(helio, date, samples)
   return Array.from({ length: samples }, (_, i) => planetPosition(id, date, 2 * Math.PI * i / samples))
 }
 
@@ -270,6 +398,46 @@ export function titanOffset(date: Date): Vec3 {
   return meanSatelliteOffset('titan', date)
 }
 
+export function charonOffset(date: Date): Vec3 {
+  return meanSatelliteOffset('charon', date)
+}
+
+export function mirandaOffset(date: Date): Vec3 {
+  return keplerianSatelliteOffset(keplerianSatelliteOrbits.miranda, date)
+}
+
+export function arielOffset(date: Date): Vec3 {
+  return meanSatelliteOffset('ariel', date)
+}
+
+export function umbrielOffset(date: Date): Vec3 {
+  return meanSatelliteOffset('umbriel', date)
+}
+
+export function titaniaOffset(date: Date): Vec3 {
+  return meanSatelliteOffset('titania', date)
+}
+
+export function oberonOffset(date: Date): Vec3 {
+  return meanSatelliteOffset('oberon', date)
+}
+
+export function tritonOffset(date: Date): Vec3 {
+  return keplerianSatelliteOffset(keplerianSatelliteOrbits.triton, date)
+}
+
+export function phobosOffset(date: Date): Vec3 {
+  return meanSatelliteOffset('phobos', date)
+}
+
+export function deimosOffset(date: Date): Vec3 {
+  return meanSatelliteOffset('deimos', date)
+}
+
+export function dimorphosOffset(date: Date): Vec3 {
+  return meanSatelliteOffset('dimorphos', date)
+}
+
 type MeanSatelliteOrbit = {
   radiusKm: number
   phase: number
@@ -279,20 +447,72 @@ type MeanSatelliteOrbit = {
   libration?: { ampDeg: number; phaseDeg: number; rateDegPerCentury: number }
 }
 
-const meanSatelliteOrbits: Record<'callisto' | 'dione' | 'enceladus' | 'europa' | 'ganymede' | 'io' | 'mimas' | 'rhea' | 'tethys' | 'titan', MeanSatelliteOrbit> = {
+const meanSatelliteOrbits: Record<'ariel' | 'callisto' | 'charon' | 'deimos' | 'dimorphos' | 'dione' | 'enceladus' | 'europa' | 'ganymede' | 'io' | 'mimas' | 'oberon' | 'phobos' | 'rhea' | 'tethys' | 'titan' | 'titania' | 'umbriel', MeanSatelliteOrbit> = {
+  ariel: { radiusKm: 190936.5, phase: 156.88567315, rate: -142.835661127, ra: [257.311, 0], dec: [-15.175, 0] },
   callisto: { radiusKm: 1882700, phase: -98.7920553538917, rate: 21.5710715, ra: [268.72, -.009], dec: [64.83, .003] },
+  charon: { radiusKm: 19595.76, phase: 124.13049293493259, rate: 56.3625225, ra: [132.993, 0], dec: [-6.163, 0] },
+  deimos: { radiusKm: 23449.94, phase: 78.56674145, rate: 285.161883620, ra: [317.68143, -0.1061], dec: [52.88650, -0.0609] },
+  dimorphos: { radiusKm: 1.189, phase: 42.0, rate: 360 / (11.372 / 24), ra: [310.0, 0], dec: [-84.0, 0] },
   dione: { radiusKm: 377415, phase: -3.32137783180227, rate: 131.5349316, ra: [40.66, -.036], dec: [83.52, -.004] },
   enceladus: { radiusKm: 238037, phase: 2.4017741738546037, rate: 262.7318996, ra: [40.66, -.036], dec: [83.52, -.004] },
   europa: { radiusKm: 671100, phase: 34.15058196604563, rate: 101.3747235, ra: [268.08, -.009], dec: [64.51, .003] },
   ganymede: { radiusKm: 1070400, phase: 41.49951523423481, rate: 50.3176081, ra: [268.20, -.009], dec: [64.57, .003] },
   io: { radiusKm: 421700, phase: -160.28193631371676, rate: 203.4889538, ra: [268.05, -.009], dec: [64.50, .003] },
   mimas: { radiusKm: 185539, phase: -21.09813120090303, rate: 381.9945550, ra: [40.66, -.036], dec: [83.52, -.004], libration: { ampDeg: -44.85, phaseDeg: 316.45, rateDegPerCentury: 506.2 } },
+  oberon: { radiusKm: 583776.8, phase: 7.49751282, rate: -26.739479313, ra: [257.311, 0], dec: [-15.175, 0] },
+  phobos: { radiusKm: 9394.14, phase: 39.91388797, rate: 1128.844555464, ra: [317.68143, -0.1061], dec: [52.88650, -0.0609] },
   rhea: { radiusKm: 527068, phase: -127.66382929224043, rate: 79.6900478, ra: [40.38, -.036], dec: [83.55, -.004] },
   tethys: { radiusKm: 294672, phase: 8.50071590405000, rate: 190.6979085, ra: [40.66, -.036], dec: [83.52, -.004], libration: { ampDeg: 2.23, phaseDeg: 316.45, rateDegPerCentury: 506.2 } },
   titan: { radiusKm: 1221870, phase: -170.44067935680155, rate: 22.5769768, ra: [39.4827, 0], dec: [83.4279, 0] },
+  titania: { radiusKm: 436303.1, phase: 78.36495559, rate: -41.351413574, ra: [257.311, 0], dec: [-15.175, 0] },
+  umbriel: { radiusKm: 265362.5, phase: 108.94204038, rate: -86.868862777, ra: [257.311, 0], dec: [-15.175, 0] },
 }
 
-const keplerianSatelliteOrbits: Record<'iapetus', KeplerianSatelliteOrbit> = {
+const keplerianSatelliteOrbits: Record<
+  'amalthea' | 'thebe' | 'janus' | 'epimetheus' | 'hyperion' | 'iapetus' | 'phoebe' | 'miranda' | 'proteus' | 'triton',
+  KeplerianSatelliteOrbit
+> = {
+  // Inner Jovian moons fitted to JPL Horizons JUP365 across 1990–2040.
+  amalthea: {
+    aKm: 181019.82, e: 0.000000, incDeg: 0.2388,
+    nodeDeg: 308.8890, nodeRateDegPerDay: -0.0137487,
+    argPeriDeg: 289.0277, argPeriRateDegPerDay: 0.0372724,
+    ma0Deg: 175.4563, rateDegPerDay: 722.60823019,
+    ra: [268.100, 0], dec: [64.500, 0],
+  },
+  thebe: {
+    aKm: 221987.26, e: 0.012050, incDeg: 0.9248,
+    nodeDeg: 342.1703, nodeRateDegPerDay: 0.0104042,
+    argPeriDeg: 45.9548, argPeriRateDegPerDay: -0.0186564,
+    ma0Deg: 160.7847, rateDegPerDay: 533.70851828,
+    ra: [268.100, 0], dec: [64.500, 0],
+  },
+  // Co-orbital Saturnian ring-edge moons anchored to JPL Horizons SAT441 around 2026
+  // (Janus and Epimetheus swap inner/outer horseshoe tracks every ~4 years).
+  janus: {
+    aKm: 151069.85, e: 0.008086, incDeg: 0.0810,
+    nodeDeg: 282.6294, nodeRateDegPerDay: -0.0186592,
+    argPeriDeg: 0.1984, argPeriRateDegPerDay: 0.0412708,
+    ma0Deg: 261.3999, rateDegPerDay: 518.18943169,
+    epochJd: 2461360.0,
+    ra: [40.589, -0.036], dec: [83.537, -0.004],
+  },
+  epimetheus: {
+    aKm: 151169.34, e: 0.004802, incDeg: 0.0113,
+    nodeDeg: 9.0742, nodeRateDegPerDay: 0.0245106,
+    argPeriDeg: 22.1414, argPeriRateDegPerDay: 0.0189004,
+    ma0Deg: 226.2956, rateDegPerDay: 518.41687343,
+    epochJd: 2461360.0,
+    ra: [40.589, -0.036], dec: [83.537, -0.004],
+  },
+  // 4:3 resonant eccentric orbit with retrograde apsidal precession fitted to SAT441 (1990–2040).
+  hyperion: {
+    aKm: 1490518.45, e: 0.132180, incDeg: 0.0000,
+    nodeDeg: 55.2937, nodeRateDegPerDay: 0.0054532,
+    argPeriDeg: 187.2811, argPeriRateDegPerDay: -0.0575661,
+    ma0Deg: 50.1577, rateDegPerDay: 16.97134786,
+    ra: [40.589, -0.036], dec: [83.537, -0.004],
+  },
   // Inclined eccentric orbit referenced to Saturn's equator with secular nodal/apsidal rates
   // anchored to JPL Horizons SAT441 across 1900–2049 (< 10,000 km envelope on a 3.56M km orbit).
   iapetus: {
@@ -307,6 +527,50 @@ const keplerianSatelliteOrbits: Record<'iapetus', KeplerianSatelliteOrbit> = {
     rateDegPerDay: 4.5376693,
     ra: [40.589, -0.036],
     dec: [83.537, -0.004],
+  },
+  // Distant retrograde eccentric orbit around Saturn fitted to SAT441 (1990–2040, < 3.2% of a).
+  phoebe: {
+    aKm: 12948548.43, e: 0.167623, incDeg: 175.1556,
+    nodeDeg: 240.8924, nodeRateDegPerDay: 0.0013748,
+    argPeriDeg: 339.6672, argPeriRateDegPerDay: 0.0020017,
+    ma0Deg: 56.0159, rateDegPerDay: 0.65355945,
+    ra: [276.000, 0], dec: [67.500, 0],
+  },
+  // 4.4 deg inclined orbit around Uranus's equator (i ~ 175.6 deg around IAU north pole) with
+  // secular nodal precession anchored to JPL Horizons URA111 across 1900–2049 (< 2,000 km envelope).
+  miranda: {
+    aKm: 129854.3,
+    e: 0.0013,
+    incDeg: 175.6382,
+    nodeDeg: 260.1726,
+    nodeRateDegPerDay: 0.05525796,
+    argPeriDeg: 0,
+    ma0Deg: 48.150289,
+    rateDegPerDay: 254.74592882,
+    ra: [257.311, 0],
+    dec: [-15.175, 0],
+  },
+  // Inner equatorial Neptunian moon fitted to NEP098 across 1990–2040 (< 120 km envelope!).
+  proteus: {
+    aKm: 117646.78, e: 0.000489, incDeg: 1.0488,
+    nodeDeg: 358.6611, nodeRateDegPerDay: 0.0012833,
+    argPeriDeg: 18.5137, argPeriRateDegPerDay: 0.0757633,
+    ma0Deg: 256.9363, rateDegPerDay: 320.68858791,
+    ra: [299.360, 0], dec: [43.460, 0],
+  },
+  // 156.8 deg retrograde inclined orbit around Neptune's equator with ~685-year nodal precession
+  // anchored to JPL Horizons NEP097 across 1900–2049 (< 100 km envelope on a 354,759 km orbit).
+  triton: {
+    aKm: 354738.4,
+    e: 0.000016,
+    incDeg: 156.8248,
+    nodeDeg: 177.8114,
+    nodeRateDegPerDay: 0.00143947,
+    argPeriDeg: 0,
+    ma0Deg: 58.548565,
+    rateDegPerDay: 61.25869950,
+    ra: [299.36, 0],
+    dec: [43.46, 0],
   },
 }
 

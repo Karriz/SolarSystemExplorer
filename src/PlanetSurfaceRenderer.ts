@@ -13,6 +13,7 @@ import { configureAtmosphericLighting } from './atmosphericLighting.ts'
 import type { AtmosphericLighting } from './AtmosphereRenderer.ts'
 import { atmosphereProfiles } from './atmosphereProfiles.ts'
 import { configureLiquidSurfaceMaterial, liquidMaterialState, loadLiquidMask, type LiquidMaterialState } from './liquidSurfaceMaterial.ts'
+import { configureIoVolcanoMaterial, ioVolcanoState, type IoVolcanoState } from './ioVolcanoMaterial.ts'
 import { configurePlanetaryLighting, type PlanetaryLightingState } from './planetaryLighting.ts'
 
 export type SurfaceColorMode = 'loading' | 'compact' | 'original' | 'unavailable'
@@ -27,6 +28,8 @@ export class PlanetSurfaceRenderer {
   private readonly shade: PlanetShade
   private readonly material: THREE.MeshStandardMaterial
   private readonly liquid?: LiquidMaterialState
+  private readonly ioVolcano?: IoVolcanoState
+  private readonly planetaryLighting?: PlanetaryLightingState
   private disposed = false
   private started = false
   private generation = 0
@@ -69,6 +72,11 @@ export class PlanetSurfaceRenderer {
       this.liquid = liquidMaterialState()
       configureLiquidSurfaceMaterial(this.material, this.liquid, profile.liquid)
     }
+    this.planetaryLighting = planetaryLighting
+    if (id === 'io') {
+      this.ioVolcano = ioVolcanoState()
+      configureIoVolcanoMaterial(this.material, this.ioVolcano)
+    }
     const air = id === 'mars' || id === 'venus' || id === 'titan' ? atmosphereProfiles[id] : undefined
     if (air && atmosphericLighting) configureAtmosphericLighting(this.material, atmosphericLighting, true, air)
     if (planetaryLighting) configurePlanetaryLighting(this.material, planetaryLighting, id)
@@ -76,7 +84,7 @@ export class PlanetSurfaceRenderer {
     configurePlanetSurfaceMaterial(body.customDepthMaterial, state, 149_597_870_700,
       true, undefined, this.shade.camera, profile.detail)
     this.terrain = new CubeTerrainLayer(body, onTerrainStatus, terrainUrl, state,
-      hillshadeEnabled, id, this.hillshade, profile, air && atmosphericLighting ? { state: atmosphericLighting, profile: air } : undefined, this.liquid, planetaryLighting)
+      hillshadeEnabled, id, this.hillshade, profile, air && atmosphericLighting ? { state: atmosphericLighting, profile: air } : undefined, this.liquid, planetaryLighting, this.ioVolcano)
   }
 
   private async loadColor(gen: number) {
@@ -156,6 +164,10 @@ export class PlanetSurfaceRenderer {
       if (this.liquid) loadLiquidMask(this.id, this.liquid, this.renderer, () => this.disposed || this.generation !== gen)
     }
     if (this.liquid) this.liquid.time.value = now / 1000
+    if (this.ioVolcano) {
+      this.ioVolcano.ioLavaTime.value = (now / 1000) % 3600
+      if (this.planetaryLighting) this.ioVolcano.ioSunDir.value.copy(this.planetaryLighting.plSunDir.value)
+    }
     this.body.updateWorldMatrix(true, false)
     this.shade.camera.value.copy(this.body.worldToLocal(camera.position.clone()))
     this.terrain.updateShadeCamera(camera)

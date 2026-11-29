@@ -1,0 +1,505 @@
+{
+  "schema": 1,
+  "models": {
+    "phobos": {
+      "file": "phobos.glb",
+      "bytes": 7706956,
+      "sha256": "4fa9ddd17735acee85bc342120c51c95dff2b50a0c7f3842fde3b8b248644f7b",
+      "vertices": 137733,
+      "triangles": 274874,
+      "volumetricRadiusKm": 11.10804,
+      "maxRadiusUnits": 1.2534,
+      "extentsKm": [
+        26.139,
+        23.365,
+        19.504
+      ]
+    },
+    "deimos": {
+      "file": "deimos.glb",
+      "bytes": 484908,
+      "sha256": "5d229a2841d1f1ad119161e07ad1c8db76219e8012da5a4ed5a10d95fb16cfdf",
+      "vertices": 10082,
+      "triangles": 20160,
+      "volumetricRadiusKm": 6.22446,
+      "maxRadiusUnits": 1.3873,
+      "extentsKm": [
+        15.8034,
+        12.6742,
+        11.0268
+      ]
+    },
+    "eros": {
+      "file": "eros.glb",
+      "bytes": 1180720,
+      "sha256": "e5520fea02b3d016ca69627d24ccecf22dbc65cf7a85cccd21115b00ca025fee",
+      "vertices": 24578,
+      "triangles": 49152,
+      "volumetricRadiusKm": 8.42661,
+      "maxRadiusUnits": 2.0921,
+      "extentsKm": [
+        32.6584,
+        16.8834,
+        11.9589
+      ]
+    },
+    "itokawa": {
+      "file": "itokawa.glb",
+      "bytes": 1180720,
+      "sha256": "eb21b6412b9243d69f8147f1c79ff0f376029f7f8aecd397ed963f00d9d993ce",
+      "vertices": 24578,
+      "triangles": 49152,
+      "volumetricRadiusKm": 0.16193,
+      "maxRadiusUnits": 1.9273,
+      "extentsKm": [
+        0.5617,
+        0.3051,
+        0.2434
+      ]
+    },
+    "bennu": {
+      "file": "bennu.glb",
+      "bytes": 1180720,
+      "sha256": "07cf1c012d86b2b307264bfeed2b311f857d57087a67aa6ec21a89e34420fe4a",
+      "vertices": 24578,
+      "triangles": 49152,
+      "volumetricRadiusKm": 0.2446,
+      "maxRadiusUnits": 1.1828,
+      "extentsKm": [
+        0.5654,
+        0.5435,
+        0.496
+      ]
+    },
+    "ryugu": {
+      "file": "ryugu.glb",
+      "bytes": 1180720,
+      "sha256": "fe93ea96a4884dab7a8e2a209ab0baa02b1c4ad7b2f7cedfea46fae8b6ad6bfd",
+      "vertices": 24578,
+      "triangles": 49152,
+      "volumetricRadiusKm": 0.44825,
+      "maxRadiusUnits": 1.1724,
+      "extentsKm": [
+        1.0186,
+        1.0192,
+        0.9643
+      ]
+    },
+    "didymos": {
+      "file": "didymos.glb",
+      "bytes": 1180720,
+      "sha256": "6353f2daf812faa178d25aa4710ca600df37cb5a78ebdcb37b5163b85fb932e2",
+      "vertices": 24578,
+      "triangles": 49152,
+      "volumetricRadiusKm": 0.3648,
+      "maxRadiusUnits": 1.2306,
+      "extentsKm": [
+        0.8182,
+        0.8015,
+        0.6045
+      ]
+    },
+    "dimorphos": {
+      "file": "dimorphos.glb",
+      "bytes": 1180716,
+      "sha256": "ecd23aec60607e5eade9496948cc9d381e17ceb8b40a4712084ce6fe6e8c35fd",
+      "vertices": 24578,
+      "triangles": 49152,
+      "volumetricRadiusKm": 0.07489,
+      "maxRadiusUnits": 1.2364,
+      "extentsKm": [
+        0.1777,
+        0.169,
+        0.1145
+      ]
+    },
+    "lutetia": {
+      "file": "lutetia.glb",
+      "bytes": 1147888,
+      "sha256": "4192803189b246d0be85b42373e9789494f0f928396924fbfa78dfa412b7a4bc",
+      "vertices": 23894,
+      "triangles": 47784,
+      "volumetricRadiusKm": 49.19605,
+      "maxRadiusUnits": 1.3138,
+      "extentsKm": [
+        111.6663,
+        120.8283,
+        84.7784
+      ]
+    },
+    "steins": {
+      "file": "steins.glb",
+      "bytes": 492592,
+      "sha256": "f8885792ae1ccf00957cf65c38e2b751aaf85aa22d3100fdcb4f4346338400bf",
+      "vertices": 10242,
+      "triangles": 20480,
+      "volumetricRadiusKm": 2.63092,
+      "maxRadiusUnits": 1.3766,
+      "extentsKm": [
+        6.8065,
+        5.6176,
+        4.2004
+      ]
+    },
+    "arrokoth": {
+      "file": "arrokoth.glb",
+      "bytes": 984180,
+      "sha256": "21cddb713f07ece0c3f0f375c8f3010eb33ae179afe127619caecceb1b229cc2",
+      "vertices": 20484,
+      "triangles": 40960,
+      "volumetricRadiusKm": 9.94802,
+      "maxRadiusUnits": 1.9588,
+      "extentsKm": [
+        34.5456,
+        19.8382,
+        13.8223
+      ]
+    },
+    "apophis": {
+      "file": "apophis.glb",
+      "bytes": 384672,
+      "sha256": "6dfe3470fdaf9ca6dc235582bb910ed5052d371060c08b83f67126c0463d767d",
+      "vertices": 7994,
+      "triangles": 15984,
+      "volumetricRadiusKm": 0.16772,
+      "maxRadiusUnits": 1.3122,
+      "extentsKm": [
+        0.4073,
+        0.3471,
+        0.3162
+      ]
+    },
+    "pallas": {
+      "file": "pallas.glb",
+      "bytes": 308260,
+      "sha256": "90cd9d2c41d9247ebddc979411b9c6cdb90c493c922548a6a4eee3b9b704d653",
+      "vertices": 6402,
+      "triangles": 12800,
+      "volumetricRadiusKm": 256.15123,
+      "maxRadiusUnits": 1.1269,
+      "extentsKm": [
+        559.1707,
+        522.2121,
+        432.3723
+      ]
+    },
+    "juno": {
+      "file": "juno.glb",
+      "bytes": 173860,
+      "sha256": "017bf9c6873a41532fc06e4a342b0fdcdfcfbb3565c7b545549453872924fcd3",
+      "vertices": 3602,
+      "triangles": 7200,
+      "volumetricRadiusKm": 123.66422,
+      "maxRadiusUnits": 1.2475,
+      "extentsKm": [
+        271.2303,
+        265.7162,
+        218.4275
+      ]
+    },
+    "hygiea": {
+      "file": "hygiea.glb",
+      "bytes": 308260,
+      "sha256": "ce38653a80a80dc15a35f54b223d9228b8a3e62ff73e62c3d0dd4ec5a71c3ded",
+      "vertices": 6402,
+      "triangles": 12800,
+      "volumetricRadiusKm": 216.67785,
+      "maxRadiusUnits": 1.0587,
+      "extentsKm": [
+        427.1106,
+        452.2239,
+        425.5365
+      ]
+    },
+    "psyche": {
+      "file": "psyche.glb",
+      "bytes": 520236,
+      "sha256": "a250245a59ef2429f5f008dd8db8c12ba79effdd4256da9815b4e5b9e69e56fb",
+      "vertices": 10818,
+      "triangles": 21632,
+      "volumetricRadiusKm": 111.513,
+      "maxRadiusUnits": 1.3044,
+      "extentsKm": [
+        285.5556,
+        242.0968,
+        166.0408
+      ]
+    },
+    "kleopatra": {
+      "file": "kleopatra.glb",
+      "bytes": 443436,
+      "sha256": "f86240a6e8acde08b4e79012351cd333b71ff2fc2e93df32de9e23a92c52520e",
+      "vertices": 9218,
+      "triangles": 18432,
+      "volumetricRadiusKm": 61.96693,
+      "maxRadiusUnits": 2.264,
+      "extentsKm": [
+        266.9448,
+        99.1236,
+        76.6478
+      ]
+    },
+    "churyumov": {
+      "file": "churyumov.glb",
+      "bytes": 587868,
+      "sha256": "02499fdda8af86e1ccb4a931bb7e1289a4d269aa4e230180cd997b694658bc0b",
+      "vertices": 12227,
+      "triangles": 24450,
+      "volumetricRadiusKm": 1.64271,
+      "maxRadiusUnits": 1.6064,
+      "extentsKm": [
+        5.0147,
+        3.6828,
+        3.0283
+      ]
+    },
+    "tempel1": {
+      "file": "tempel1.glb",
+      "bytes": 770028,
+      "sha256": "7f59a336bfe351faa8cc0cc7d6731f146878a85da39fc4aaf66473af7e54301c",
+      "vertices": 16022,
+      "triangles": 32040,
+      "volumetricRadiusKm": 2.8326,
+      "maxRadiusUnits": 1.4029,
+      "extentsKm": [
+        6.8231,
+        5.6464,
+        5.0408
+      ]
+    },
+    "hartley2": {
+      "file": "hartley2.glb",
+      "bytes": 770028,
+      "sha256": "e4a4a7af7da7803275c464d823187edf75e5221ee4b890b1332ba13f9cbbac5c",
+      "vertices": 16022,
+      "triangles": 32040,
+      "volumetricRadiusKm": 0.57819,
+      "maxRadiusUnits": 2.1816,
+      "extentsKm": [
+        0.8013,
+        0.9381,
+        2.3432
+      ]
+    },
+    "wild2": {
+      "file": "wild2.glb",
+      "bytes": 421500,
+      "sha256": "d68ee07a151acc6322eefa124bace9ac8478002c1c5bf83ea446cf4312e839ce",
+      "vertices": 8761,
+      "triangles": 17518,
+      "volumetricRadiusKm": 1.90155,
+      "maxRadiusUnits": 1.4511,
+      "extentsKm": [
+        5.3551,
+        4.2746,
+        2.7422
+      ]
+    },
+    "borrelly": {
+      "file": "borrelly.glb",
+      "bytes": 492592,
+      "sha256": "8448171845213a1bc458915c1cb6d96eee0029e8cb241bd530f8607edf7de391",
+      "vertices": 10242,
+      "triangles": 20480,
+      "volumetricRadiusKm": 2.4,
+      "maxRadiusUnits": 2.5226,
+      "extentsKm": [
+        9.769,
+        3.6574,
+        3.5963
+      ]
+    },
+    "halley": {
+      "file": "halley.glb",
+      "bytes": 492592,
+      "sha256": "b0779d954b1fc8faf58605d3c68c5d0bb9e1051e16d55a0516f67bfed6b8e169",
+      "vertices": 10242,
+      "triangles": 20480,
+      "volumetricRadiusKm": 5.5,
+      "maxRadiusUnits": 1.8975,
+      "extentsKm": [
+        18.9114,
+        9.1227,
+        8.6408
+      ]
+    },
+    "encke": {
+      "file": "encke.glb",
+      "bytes": 492588,
+      "sha256": "5a2fc12d588077cbc4b8a9aec88716f1caa0180a1cb347d2715c4628e7c6a484",
+      "vertices": 10242,
+      "triangles": 20480,
+      "volumetricRadiusKm": 2.4,
+      "maxRadiusUnits": 1.3816,
+      "extentsKm": [
+        6.4593,
+        4.5319,
+        3.7957
+      ]
+    },
+    "sw1": {
+      "file": "sw1.glb",
+      "bytes": 492588,
+      "sha256": "34325f94c0c6a899135abf628113d64b50bf8fbf9ed1dfc5f2648dc53bdc926c",
+      "vertices": 10242,
+      "triangles": 20480,
+      "volumetricRadiusKm": 32.0,
+      "maxRadiusUnits": 1.2067,
+      "extentsKm": [
+        74.7725,
+        63.4044,
+        58.8896
+      ]
+    },
+    "oumuamua": {
+      "file": "oumuamua.glb",
+      "bytes": 492592,
+      "sha256": "79019692c6257f8db2c720e230e59ce30997b799f34fed896120d7e6db21d841",
+      "vertices": 10242,
+      "triangles": 20480,
+      "volumetricRadiusKm": 0.115,
+      "maxRadiusUnits": 3.0139,
+      "extentsKm": [
+        0.6849,
+        0.1677,
+        0.1061
+      ]
+    },
+    "borisov": {
+      "file": "borisov.glb",
+      "bytes": 492592,
+      "sha256": "d6835b09a7a3c201a9ee1103905a98f4f3fbd0afb10612d277f384dadd88a1c6",
+      "vertices": 10242,
+      "triangles": 20480,
+      "volumetricRadiusKm": 0.45,
+      "maxRadiusUnits": 1.779,
+      "extentsKm": [
+        1.4028,
+        0.7818,
+        0.6797
+      ]
+    },
+    "atlas3i": {
+      "file": "atlas3i.glb",
+      "bytes": 492592,
+      "sha256": "6aeb5bf8303e2e5333a69e5873c123d63e762e9d887fc96c4ba17a367bdf6f3c",
+      "vertices": 10242,
+      "triangles": 20480,
+      "volumetricRadiusKm": 0.89801,
+      "maxRadiusUnits": 1.7125,
+      "extentsKm": [
+        2.9553,
+        1.5648,
+        1.3444
+      ]
+    },
+    "amalthea": {
+      "file": "amalthea.glb",
+      "bytes": 323052,
+      "sha256": "5797969f393aeeb28436558842666affeed114338d94a01a3c3e1b44f69a0e96",
+      "vertices": 6710,
+      "triangles": 13416,
+      "volumetricRadiusKm": 83.5,
+      "maxRadiusUnits": 1.7583,
+      "extentsKm": [
+        268.335,
+        139.48,
+        159.641
+      ]
+    },
+    "thebe": {
+      "file": "thebe.glb",
+      "bytes": 484916,
+      "sha256": "46608c338ef4639461dc4ac525d9b447f1b8a392b877343a98be2c47ac2e08e2",
+      "vertices": 10082,
+      "triangles": 20160,
+      "volumetricRadiusKm": 45.49971,
+      "maxRadiusUnits": 1.2401,
+      "extentsKm": [
+        104.605,
+        78.52,
+        93.709
+      ]
+    },
+    "phoebe": {
+      "file": "phoebe.glb",
+      "bytes": 1383480,
+      "sha256": "665220aabf6fa0e592b1612907d8a0c110662d5b40a0c138fc21acfd27bfeda6",
+      "vertices": 24714,
+      "triangles": 49152,
+      "volumetricRadiusKm": 106.56379,
+      "maxRadiusUnits": 1.1457,
+      "extentsKm": [
+        225.987,
+        208.984,
+        228.356
+      ]
+    },
+    "hyperion": {
+      "file": "hyperion.glb",
+      "bytes": 703504,
+      "sha256": "73c7138132905fd120eb5a045f48ab0acd0b248c7ec2054482e8db92ab92b347",
+      "vertices": 14636,
+      "triangles": 29268,
+      "volumetricRadiusKm": 136.25278,
+      "maxRadiusUnits": 1.355,
+      "extentsKm": [
+        252.478,
+        341.264,
+        267.113
+      ]
+    },
+    "janus": {
+      "file": "janus.glb",
+      "bytes": 643268,
+      "sha256": "c4881f3b04f8a1adb32fbc16950c04f0af25ff3090239d9f4dc8135150bd2a2b",
+      "vertices": 13381,
+      "triangles": 26758,
+      "volumetricRadiusKm": 88.98193,
+      "maxRadiusUnits": 1.2005,
+      "extentsKm": [
+        206.704,
+        153.238,
+        189.81
+      ]
+    },
+    "epimetheus": {
+      "file": "epimetheus.glb",
+      "bytes": 668900,
+      "sha256": "f15c4e09cc73595c3777ead4cb7804d0a0e77866fc163f67622e0464a5568c08",
+      "vertices": 13915,
+      "triangles": 27826,
+      "volumetricRadiusKm": 58.587,
+      "maxRadiusUnits": 1.2865,
+      "extentsKm": [
+        146.138,
+        107.845,
+        112.81
+      ]
+    },
+    "proteus": {
+      "file": "proteus.glb",
+      "bytes": 726832,
+      "sha256": "4c6782e83bb3279f7daaa664e6a92f94b9ed98f3564fb8484c945bccbcc1e39f",
+      "vertices": 15122,
+      "triangles": 30240,
+      "volumetricRadiusKm": 210.0,
+      "maxRadiusUnits": 1.1521,
+      "extentsKm": [
+        455.1,
+        427.032,
+        415.064
+      ]
+    }
+  },
+  "phobosAlbedo": {
+    "file": "phobos-albedo.webp",
+    "bytes": 785728,
+    "sha256": "daf9f4ff44b2c7494ecff88b948c07bf82dfee2ffaa2eef4e7d700aaff67a2ea"
+  },
+  "phoebeAlbedo": {
+    "file": "phoebe-albedo.webp",
+    "bytes": 938608,
+    "sha256": "594ddb71d11a83c53edc7147f1d1594e60c31d81ec822ffcdc7d16ad5e6cb387"
+  }
+}

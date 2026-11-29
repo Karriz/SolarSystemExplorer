@@ -179,6 +179,147 @@ export function atmosphereCommon(profile: AtmosphereProfile) {
   `
 }
 
+/** Uniform-driven atmospheric view compositor for dynamic non-Earth atmosphere
+ * slots (Mars, Venus, Titan, Pluto, Triton, …). Shares a single scene depth
+ * sampler with Earth so OutputPass stays well below WebGL's 16-sampler limit
+ * regardless of how many atmospheric worlds exist in the Solar System. */
+export function atmosphereDynamicSlotShader(prefix: string, sharedDepthSampler = 'atmSceneDepth') {
+  const p = (name: string) => `${prefix}${name}`
+  return /* glsl */`
+    uniform float ${p('Enabled')};
+    uniform sampler2D ${p('Transmittance')};
+    uniform sampler2D ${p('Multiple')};
+    uniform vec4 ${p('TableSize')};
+    uniform vec3 ${p('SunDirection')};
+    uniform vec3 ${p('Solar')};
+    uniform vec3 ${p('CameraKm')};
+    uniform mat3 ${p('ViewToBody')};
+    uniform mat4 ${p('InverseProjection')};
+    uniform float ${p('UnitsKm')};
+    uniform float ${p('MultipleStrength')};
+    uniform float ${p('CloudPhase')};
+    uniform float ${p('CloudVariation')};
+    uniform vec4 ${p('Geom')};       // (radiusKm, heightKm, sunAngularRadius, denseModelFlag)
+    uniform vec4 ${p('Scales')};     // (rayleighScaleKm, aerosolScaleKm, ozoneCenterKm, ozoneWidthKm)
+    uniform vec3 ${p('Rayleigh')};
+    uniform vec3 ${p('Aerosol')};
+    uniform vec3 ${p('AerosolAbs')};
+    uniform vec3 ${p('AerosolG')};
+    uniform vec3 ${p('Ozone')};
+    uniform vec4 ${p('CloudGeom')};  // (baseKm, topKm, edgeKm, variationScale)
+    uniform vec4 ${p('CloudOptics')};// (extinction, g, hasCloudsFlag, 0)
+    uniform vec3 ${p('CloudAlbedo')};
+
+    vec2 ${p('TexelUv')}(vec2 uv, vec2 size) { return (clamp(uv,0.0,1.0)*(size-1.0)+0.5)/size; }
+    vec2 ${p('TransUv')}(float radius, float mu) {
+      float R=${p('Geom')}.x, TOP=R+${p('Geom')}.y;
+      float r=clamp(radius,R,TOP);
+      float H=sqrt((TOP-R)*(TOP+R));
+      float rho=sqrt(max(0.0,(r-R)*(r+R)));
+      float d=max(0.0,-r*mu+sqrt(max(0.0,r*r*(mu*mu-1.0)+TOP*TOP)));
+      return ${p('TexelUv')}(vec2((d-(TOP-r))/max(1e-6,rho+H-(TOP-r)),rho/H),${p('TableSize')}.xy);
+    }
+    vec2 ${p('MultiUv')}(float radius, float mu) {
+      float R=${p('Geom')}.x, H=${p('Geom')}.y;
+      return ${p('TexelUv')}(vec2(0.5+0.5*sign(mu)*sqrt(abs(mu)),sqrt(max(0.0,(radius-R)/max(H,1e-5)))),${p('TableSize')}.zw);
+    }
+    vec3 ${p('SunTransmission')}(vec3 pos) {
+      float R=${p('Geom')}.x, sunR=${p('Geom')}.z;
+      float len=length(pos), r=max(R+0.001,len), mu=dot(pos,${p('SunDirection')})/len;
+      float horizon=-sqrt(max(0.0,1.0-(R/r)*(R/r)));
+      float visible=smoothstep(horizon-sunR,horizon+sunR,mu);
+      return visible*texture2D(${p('Transmittance')},${p('TransUv')}(r,max(horizon+1e-6,mu))).rgb;
+    }
+    void ${p('Medium')}(float altitude, out vec3 scattering, out vec3 extinction, out float molecular, out float aerosol) {
+      float h=max(0.0,altitude);
+      molecular=exp(-h/${p('Scales')}.x);
+      aerosol=exp(-h/${p('Scales')}.y);
+      float ozone=max(0.0,1.0-abs(h-${p('Scales')}.z)/${p('Scales')}.w);
+      vec3 aerScale=${p('Geom')}.w>0.5 ? (vec3(1.0)-${p('AerosolG')}) : vec3(1.0);
+      scattering=${p('Rayleigh')}*molecular+${p('Aerosol')}*aerosol*aerScale;
+      extinction=scattering+${p('AerosolAbs')}*aerosol+${p('Ozone')}*ozone;
+      if(${p('CloudOptics')}.z>0.5) {
+        float baseKm=${p('CloudGeom')}.x, topKm=${p('CloudGeom')}.y, edgeKm=${p('CloudGeom')}.z;
+        float cloud=smoothstep(baseKm,baseKm+edgeKm,h)*(1.0-smoothstep(topKm-edgeKm,topKm,h));
+        float ext=${p('CloudOptics')}.x, cg=${p('CloudOptics')}.y;
+        vec3 cloudScat=(ext*(1.0-cg))*${p('CloudAlbedo')}*cloud;
+        scattering+=cloudScat;
+        extinction+=cloudScat+ext*(vec3(1.0)-${p('CloudAlbedo')})*cloud;
+      }
+    }
+    void ${p('Integrate')}(vec3 origin, vec3 direction, float endpoint, out vec3 transmission, out vec3 radiance) {
+      transmission=vec3(1.0); radiance=vec3(0.0);
+      float R=${p('Geom')}.x, TOP=R+${p('Geom')}.y;
+      vec2 interval=atmGeometrySphere(origin,direction,TOP);
+      float start=max(0.0,interval.x), end=min(endpoint,interval.y);
+      if(${p('Geom')}.w>0.5) {
+        vec2 core=atmGeometrySphere(origin,direction,R-30.0);
+        if(core.x>0.0 && core.y>=core.x) end=min(end,core.x);
+      }
+      if(end<=start) return;
+      float cosine=dot(direction,${p('SunDirection')});
+      const float SLOT_PI=3.141592653589793;
+      float rayPhase=3.0*(1.0+cosine*cosine)/(16.0*SLOT_PI);
+      vec3 g=${p('AerosolG')};
+      vec3 aerosolPhase=3.0*(vec3(1.0)-g*g)*(1.0+cosine*cosine)/(8.0*SLOT_PI*(2.0+g*g)*pow(vec3(1.0)+g*g-2.0*g*cosine,vec3(1.5)));
+      bool hasClouds=${p('CloudOptics')}.z>0.5;
+      float entry=end, exit=end;
+      if(hasClouds) {
+        vec2 cloudRange=atmGeometrySphere(origin,direction,R+${p('CloudGeom')}.y);
+        entry=cloudRange.y>=cloudRange.x?clamp(cloudRange.x,start,end):end;
+        exit=cloudRange.y>=cloudRange.x?clamp(cloudRange.y,start,end):end;
+      }
+      int segMax=hasClouds?3:1;
+      for(int segment=0;segment<3;segment++) {
+        if(segment>=segMax) break;
+        float segmentStart=!hasClouds?start:(segment==0?start:segment==1?entry:exit);
+        float segmentEnd=!hasClouds?end:(segment==0?entry:segment==1?exit:end);
+        if(segmentEnd<=segmentStart) continue;
+        const int STEPS=48;
+        for(int i=0;i<STEPS;i++) {
+          float t0=mix(segmentStart,segmentEnd,0.5-0.5*cos(SLOT_PI*float(i)/float(STEPS)));
+          float t1=mix(segmentStart,segmentEnd,0.5-0.5*cos(SLOT_PI*float(i+1)/float(STEPS)));
+          vec3 pos=origin+direction*((t0+t1)*0.5);
+          float r=length(pos), molecular, aerosol; vec3 scattering, extinction;
+          float altitude=r-R;
+          if(hasClouds) {
+            vec3 unit=pos/r;
+            float cp=${p('CloudPhase')};
+            vec2 spun=mat2(cos(cp),-sin(cp),sin(cp),cos(cp))*unit.xz;
+            float wave=sin(unit.y*19.0+spun.x*8.0)*sin(spun.y*13.0-unit.y*7.0)*dot(unit.xz,unit.xz);
+            float baseKm=${p('CloudGeom')}.x, topKm=${p('CloudGeom')}.y;
+            altitude-=wave*${p('CloudGeom')}.w*${p('CloudVariation')}
+              *smoothstep(baseKm-5.0,baseKm,altitude)*(1.0-smoothstep(topKm,topKm+5.0,altitude));
+          }
+          ${p('Medium')}(altitude,scattering,extinction,molecular,aerosol);
+          vec3 source=(${p('Geom')}.w>0.5 ? scattering/(4.0*SLOT_PI) : (${p('Rayleigh')}*molecular*rayPhase+${p('Aerosol')}*aerosol*aerosolPhase))*${p('SunTransmission')}(pos);
+          source+=scattering*texture2D(${p('Multiple')},${p('MultiUv')}(r,dot(pos,${p('SunDirection')})/r)).rgb*${p('MultipleStrength')};
+          vec3 stepT=exp(-extinction*(t1-t0));
+          radiance+=transmission*(vec3(1.0)-stepT)/max(vec3(1e-10),extinction)*source;
+          transmission*=stepT;
+        }
+      }
+      radiance*=${p('Solar')};
+    }
+    vec4 ${p('Composite')}(vec2 uv, vec4 sceneColor) {
+      if(${p('Enabled')}<=0.0) return sceneColor;
+      vec4 farPoint=${p('InverseProjection')}*vec4(uv*2.0-1.0,1.0,1.0);
+      vec3 direction=normalize(${p('ViewToBody')}*normalize(farPoint.xyz));
+      float depth=texture2D(${sharedDepthSampler},uv).x;
+      float endpoint=1e20;
+      if(depth<1.0) {
+        vec4 hit=${p('InverseProjection')}*vec4(uv*2.0-1.0,depth*2.0-1.0,1.0);
+        endpoint=length(hit.xyz)/max(abs(hit.w),1e-30)*${p('UnitsKm')};
+      }
+      vec3 transmission, radiance;
+      ${p('Integrate')}(${p('CameraKm')},direction,endpoint,transmission,radiance);
+      float skyMatte=1.0-exp(-80.0*(1.0-min(transmission.r,min(transmission.g,transmission.b))));
+      return vec4(sceneColor.rgb*mix(vec3(1.0),transmission,${p('Enabled')})+radiance*${p('Enabled')},
+        mix(sceneColor.a,sceneColor.a+(1.0-sceneColor.a)*skyMatte,${p('Enabled')}));
+    }
+  `
+}
+
 export function atmosphereViewShader(profile: AtmosphereProfile) {
   return /* glsl */`
     ${atmosphereCommon(profile)}

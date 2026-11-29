@@ -643,3 +643,56 @@ test('oblate body picking rejects the spherical polar fringe and follows body ro
   assert.ok(s.controls.hit(screen),'the equatorial limb should be pickable after rotating the ellipsoid')
   s.controls.dispose()
 })
+
+test('orbital dragging stays screen-aligned and zoom-out never flips upside down on highly tilted or retrograde worlds', () => {
+  const tilts = [
+    new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 120 * Math.PI / 180), // Pluto/Charon retrograde
+    new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), 98 * Math.PI / 180),  // Uranus sideways
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(0.6, 0.4, -0.5)),                     // Inclined/tilted world
+  ]
+  for (const rotation of tilts) {
+    const s = setup(1, 5)
+    s.body.rotation.copy(rotation)
+    s.controls.setBody(s.body)
+    // Grab a front surface point before dragging right (+x): it must move strictly rightward (+x) on screen.
+    const front = s.controls.hit(new THREE.Vector2(400, 300))
+    assert.ok(front)
+    drag(s.element, 0, [400, 300], [460, 300])
+    const afterRight = front.clone().project(s.camera)
+    assert.ok(afterRight.x > 0.1, `expected front point to move rightward, got x=${afterRight.x}`)
+    assert.ok(Math.abs(afterRight.y) < 1e-6, `horizontal drag must not drift vertically, got y=${afterRight.y}`)
+    // Dragging downward (+y in client coords) must move the front point downward (-y in NDC).
+    const front2 = s.controls.hit(new THREE.Vector2(400, 300))
+    drag(s.element, 0, [400, 300], [400, 360])
+    const afterDown = front2.clone().project(s.camera)
+    assert.ok(afterDown.y < -0.1, `expected front point to move downward, got y=${afterDown.y}`)
+    assert.ok(Math.abs(afterDown.x) < 1e-6, `vertical drag must not drift horizontally, got x=${afterDown.x}`)
+    // Zooming out from close range on a retrograde world must keep camera.up in the ecliptic-northern hemisphere.
+    s.camera.position.setLength(1.1)
+    s.controls.update()
+    s.camera.position.setLength(2.0)
+    s.controls.update()
+    assert.ok(s.camera.up.y > 0, `zoom-out flipped camera upside down (up.y=${s.camera.up.y})`)
+    s.controls.dispose()
+  }
+})
+
+test('zooming out after tilting all the way to the horizon keeps right-drag tilt responsive', () => {
+  const s = setup(1, 1.001)
+  // Tilt all the way to the 85-degree horizon while right near the ground.
+  drag(s.element, 2, [400, 500], [400, 0])
+  // Zoom out slightly (still well inside surfaceWeight === 1, altitude < 0.2 R)
+  // so the horizon dips below screen center and center ray points into sky.
+  s.camera.position.setLength(1.05)
+  s.controls.update()
+  assert.equal(s.controls.hit(new THREE.Vector2(400, 300)), null, 'precondition: center ray lifted into sky above horizon')
+  const nadir = () => s.camera.position.clone().negate().normalize()
+  const angleFromNadir = () => Math.acos(THREE.MathUtils.clamp(s.camera.getWorldDirection(new THREE.Vector3()).dot(nadir()), -1, 1))
+  const before = angleFromNadir()
+  // Right-dragging downward must tilt the camera back down toward the ground and reacquire ground hit.
+  drag(s.element, 2, [400, 200], [400, 360])
+  const after = angleFromNadir()
+  assert.ok(after < before - 0.4, `expected right-drag down to tilt camera back toward ground (before=${before}, after=${after})`)
+  assert.ok(s.controls.hit(new THREE.Vector2(400, 300)), 'expected ground to be back in view center after tilting down')
+  s.controls.dispose()
+})

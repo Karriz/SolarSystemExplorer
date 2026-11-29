@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "body": "ceres",
+  "referenceRadiusMeters": 470000,
+  "width": 8192,
+  "height": 4096,
+  "scaleMeters": 1,
+  "minHeightMeters": -27948.0,
+  "maxHeightMeters": 17046.0,
+  "measuredElevationFraction": 1.0,
+  "coverageMeaning": "100% global Dawn Framing Camera HAMO stereo DTM including real oblate figure (487 x 487 x 446 km).",
+  "preparedSha256": "970f782ad005d9f445299901043f75edae0aa11576d33949f09fa35b0606be19",
+  "sourceUrl": "https://astrogeology.usgs.gov/search/map/ceres_dawn_fc_hamo_dtm_dlr_global_60ppd",
+  "sourceFiles": {
+    "dem.tif": {
+      "url": "https://asc-pds-services.s3.us-west-2.amazonaws.com/mosaic/Ceres_Dawn_FC_HAMO_DTM_DLR_Global_60ppd_Oct2016.tif",
+      "bytes": 466647217,
+      "sha256": "81da73151b4353c03d7ca18fa85972d1cb9c8530b3c5496df9ade7cb75af1915"
+    },
+    "mosaic.tif": {
+      "url": "https://asc-pds-services.s3.us-west-2.amazonaws.com/mosaic/Ceres_Dawn_FC_DLR_global_20ppd_Oct2015.tif",
+      "bytes": 27280830,
+      "sha256": "920f65e7d0718c9f8d5e86783f35e0b466096251a8c1f2d01a7748a6d534c154"
+    },
+    "nomenclature.zip": {
+      "url": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/CERES_nomenclature_center_pts.zip",
+      "bytes": 427515,
+      "sha256": "75118995be1858b8e576f60b49942e00cf34622b07ca27884ca77a5b152a06f0"
+    }
+  }
+}

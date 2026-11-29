@@ -29,7 +29,15 @@ export class EarthSurfaceRenderer {
   readonly color = new PlanetColorTexture('earth', earthRenderProfile)
   readonly vectors = new EarthVectorSource()
   private placeholder = new THREE.DataTexture(new Uint8Array([0]), 1, 1, THREE.RedFormat)
-  readonly materialState = { global: { value: this.placeholder as THREE.Texture }, globalReady: { value: 0 }, globalHasDistance: { value: 0 }, time: { value: 0 } }
+  readonly materialState = {
+    global: { value: this.placeholder as THREE.Texture },
+    globalReady: { value: 0 },
+    globalHasDistance: { value: 0 },
+    time: { value: 0 },
+    night: { value: this.placeholder as THREE.Texture },
+    nightReady: { value: 0 },
+    sunDir: { value: new THREE.Vector3(1, 0, 0) },
+  }
   private readonly shade
   private readonly material: THREE.MeshStandardMaterial
   private started = false
@@ -46,6 +54,7 @@ export class EarthSurfaceRenderer {
   private readonly atmosphericLighting?: AtmosphericLighting
   private readonly planetaryLighting?: PlanetaryLightingState
   private cloudTexture: THREE.Texture | null = null
+  private nightTexture: THREE.Texture | null = null
   private readonly overviewGeometry: THREE.BufferGeometry
   private closeGeometry?: THREE.SphereGeometry
   constructor(body: THREE.Mesh, state: SurfaceState, renderer: THREE.WebGLRenderer, atmosphericLighting?: AtmosphericLighting, planetaryLighting?: PlanetaryLightingState) {
@@ -139,6 +148,23 @@ export class EarthSurfaceRenderer {
       this.atmosphericLighting!.atmEarthCloudsReady.value = 1
     }, undefined, () => { /* Clear-air rendering remains active when cloud asset is absent. */ })
   }
+  private loadNightLights() {
+    const loader = new THREE.TextureLoader()
+    loader.load(`${import.meta.env.BASE_URL}textures/earth-night-lights.webp`, texture => {
+      if (this.disposed) { texture.dispose(); return }
+      texture.colorSpace = THREE.SRGBColorSpace
+      texture.flipY = false
+      texture.wrapS = THREE.RepeatWrapping
+      texture.wrapT = THREE.ClampToEdgeWrapping
+      texture.minFilter = THREE.LinearMipmapLinearFilter
+      texture.magFilter = THREE.LinearFilter
+      texture.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy())
+      this.nightTexture?.dispose()
+      this.nightTexture = texture
+      this.materialState.night.value = texture
+      this.materialState.nightReady.value = 1
+    }, undefined, () => { /* Dark night side remains active if night-lights asset is absent. */ })
+  }
   update(camera: THREE.PerspectiveCamera, _height: number, now: number, selected: boolean) {
     if (this.disposed) return
     // More silhouette samples prevent a sawtooth ground horizon on the
@@ -146,10 +172,11 @@ export class EarthSurfaceRenderer {
     if (selected && !this.closeGeometry) this.closeGeometry = new THREE.SphereGeometry((this.overviewGeometry as THREE.SphereGeometry).parameters.radius, 256, 128)
     this.body.geometry = selected ? this.closeGeometry! : this.overviewGeometry
     if (selected && !this.started) {
-      this.started = true; void this.loadColor(); void this.loadGlobal(); this.loadClouds()
+      this.started = true; void this.loadColor(); void this.loadGlobal(); this.loadClouds(); this.loadNightLights()
       loadSurfaceDetail('earth', this.state, this.renderer, () => this.disposed)
     }
     this.materialState.time.value = (now / 1000) % 3600
+    if (this.planetaryLighting) this.materialState.sunDir.value.copy(this.planetaryLighting.plSunDir.value)
     this.body.updateWorldMatrix(true, false)
     this.shade.camera.value.copy(this.body.worldToLocal(camera.position.clone()))
     if (!selected) { this.lakeHeights.clear(); this.lakeAttempts.clear(); this.maskPlan = [] }
@@ -258,6 +285,9 @@ export class EarthSurfaceRenderer {
       this.atmosphericLighting.atmEarthCloudsReady.value = 0
     }
     this.cloudTexture?.dispose(); this.cloudTexture = null
+    this.nightTexture?.dispose(); this.nightTexture = null
+    this.materialState.night.value = this.placeholder
+    this.materialState.nightReady.value = 0
     this.lakeHeights.clear(); this.lakeAttempts.clear()
     for (const layer of [{ map: this.state.detailMap, ready: this.state.detailMapReady }, { map: this.state.mediumDetailMap, ready: this.state.mediumDetailReady }]) {
       layer.map.value?.dispose(); layer.map.value = null; layer.ready.value = 0

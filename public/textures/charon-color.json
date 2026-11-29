@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "body": "charon",
+  "width": 4096,
+  "height": 2048,
+  "source": "New Horizons 300 m LORRI global mosaic with MVIC-informed cool-gray ice and reddish-brown Mordor Macula north polar cap",
+  "longitude": "east-positive-minus180-to180",
+  "observedFraction": 0.7406137168334723,
+  "monoPercentiles": [
+    19.0,
+    123.0,
+    192.0,
+    231.0
+  ],
+  "linearLuminanceRange": [
+    0.10318915918177596,
+    0.74
+  ],
+  "limitations": "Observed New Horizons imagery covers 74.1% of Charon; southern-winter polar darkness uses smooth neutral-gray fill. Polar tholin chroma is reconstructed.",
+  "deliveredSha256": "25e2fc53489cc18d144acfe35d67a3d35543f42030a97b5f539c88a3c9a63f32",
+  "bytes": 2802980
+}

@@ -2,17 +2,26 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import * as THREE from 'three'
-import { bodyOrder, mimasOffset, enceladusOffset, tethysOffset, dioneOffset, rheaOffset, titanOffset, iapetusOffset, ioOffset, europaOffset, ganymedeOffset, callistoOffset, parentOf, planetOrder, positionAt, satelliteOrder, satellitePeriods } from '../src/ephemeris.ts'
+import { bodyOrder, mimasOffset, enceladusOffset, tethysOffset, dioneOffset, rheaOffset, titanOffset, iapetusOffset, mirandaOffset, arielOffset, umbrielOffset, titaniaOffset, oberonOffset, tritonOffset, charonOffset, ioOffset, europaOffset, ganymedeOffset, callistoOffset, orbitPathAt, parentOf, planetOrder, positionAt, satelliteOrder, satellitePeriods } from '../src/ephemeris.ts'
 import { orientationAt } from '../src/orientation.ts'
-import { configurePlanetSurfaceMaterial, TITAN_DETAIL_PROFILE, IAPETUS_DETAIL_PROFILE } from '../src/planetSurfaceMaterial.ts'
+import { configurePlanetSurfaceMaterial, TITAN_DETAIL_PROFILE, IAPETUS_DETAIL_PROFILE, CERES_DETAIL_PROFILE, UMBRIEL_DETAIL_PROFILE } from '../src/planetSurfaceMaterial.ts'
 import { bodyRegistry } from '../src/bodyRegistry.ts'
+import { atmosphereBodyOrder, atmosphereProfiles, isAtmosphereBody } from '../src/atmosphereProfiles.ts'
 import { surfaceState } from '../src/surfaceMaterial.ts'
 import { configureLiquidSurfaceMaterial, liquidMaterialState } from '../src/liquidSurfaceMaterial.ts'
 import { planetRenderProfiles } from '../src/planetRenderProfiles.ts'
 
 test('satellite registry separates moons from heliocentric planets and preserves parents', () => {
   assert.ok(bodyOrder.includes('enceladus'))
-  assert.deepEqual(satelliteOrder, ['moon', 'io', 'europa', 'ganymede', 'callisto', 'mimas', 'enceladus', 'tethys', 'dione', 'rhea', 'titan', 'iapetus'])
+  assert.deepEqual(satelliteOrder, ['moon', 'phobos', 'deimos', 'amalthea', 'thebe', 'io', 'europa', 'ganymede', 'callisto', 'janus', 'epimetheus', 'mimas', 'enceladus', 'tethys', 'dione', 'rhea', 'titan', 'hyperion', 'iapetus', 'phoebe', 'miranda', 'ariel', 'umbriel', 'titania', 'oberon', 'proteus', 'triton', 'dimorphos', 'charon'])
+  assert.equal(parentOf('charon'), 'pluto')
+  assert.ok(!planetOrder.includes('charon'))
+  assert.equal(parentOf('triton'), 'neptune')
+  assert.ok(!planetOrder.includes('triton'))
+  for (const id of ['miranda', 'ariel', 'umbriel', 'titania', 'oberon']) {
+    assert.equal(parentOf(id), 'uranus')
+    assert.ok(!planetOrder.includes(id))
+  }
   for (const id of ['mimas', 'enceladus', 'tethys', 'dione', 'rhea', 'titan', 'iapetus']) {
     assert.equal(parentOf(id), 'saturn')
     assert.ok(!planetOrder.includes(id))
@@ -183,4 +192,87 @@ test('Iapetus follows Saturn on an inclined eccentric orbit within its JPL envel
   }
   assert.ok((bodyRegistry.iapetus.visibilityLift ?? 0) > 0)
   assert.equal(IAPETUS_DETAIL_PROFILE.visibilityLift, bodyRegistry.iapetus.visibilityLift)
+})
+
+for (const [id, maxErrAu] of [
+  ['ceres', 0.015],
+  ['vesta', 0.006],
+  ['pluto', 0.012],
+]) {
+  test(`${id} heliocentric orbit stays within its documented 1900–2049 JPL Horizons envelope`, () => {
+    const reference = JSON.parse(readFileSync(new URL(`./fixtures/${id}/orbit-reference.json`, import.meta.url)))
+    for (const sample of reference.samples) {
+      const date = new Date(sample.date)
+      const p = positionAt(id, date)
+      // Scene axes map J2000 ecliptic (X, Y, Z) to (x, -z, y)
+      const ecliptic = [p.x, -p.z, p.y]
+      const error = Math.hypot(...ecliptic.map((v, i) => v - sample.positionJ2000EclipticAu[i]))
+      assert.ok(error < maxErrAu, `${id} ${sample.date}: heliocentric error ${error.toFixed(5)} AU >= ${maxErrAu} AU`)
+      const orientation = orientationAt(id, date)
+      assert.ok([orientation.ra, orientation.dec, orientation.w].every(Number.isFinite))
+    }
+    const path = orbitPathAt(id, new Date('2026-11-15T12:00:00Z'), 120)
+    const now = positionAt(id, new Date('2026-11-15T12:00:00Z'))
+    assert.equal(path.length, 120)
+    assert.ok(Math.hypot(path[0].x - now.x, path[0].y - now.y, path[0].z - now.z) < 1e-12)
+  })
+}
+
+test('Charon follows Pluto within its JPL Horizons envelope and Pluto registers tenuous blue haze', () => {
+  const reference = JSON.parse(readFileSync(new URL('./fixtures/charon/orbit-reference.json', import.meta.url)))
+  const tilt = 23.43928 * Math.PI / 180
+  for (const sample of reference.samples) {
+    const date = new Date(sample.date)
+    const p = charonOffset(date)
+    const parent = positionAt('pluto', date)
+    const moon = positionAt('charon', date)
+    assert.ok(Math.abs(Math.hypot(moon.x - parent.x, moon.y - parent.y, moon.z - parent.z) * 149597870.7 - 19595.76) < 0.05)
+    const equatorial = [p.x, -Math.sin(tilt) * p.y - Math.cos(tilt) * p.z, Math.cos(tilt) * p.y - Math.sin(tilt) * p.z].map(v => v * 149597870.7)
+    const error = Math.hypot(...equatorial.map((v, i) => v - sample.positionJ2000EquatorialKm[i]))
+    assert.ok(error < 150, `charon ${sample.date}: orbit error ${error.toFixed(1)} km`)
+    const orientation = orientationAt('charon', date)
+    assert.ok([orientation.ra, orientation.dec, orientation.w].every(Number.isFinite))
+  }
+  assert.ok(isAtmosphereBody('pluto'))
+  assert.ok(atmosphereBodyOrder.includes('pluto'))
+  assert.equal(atmosphereProfiles.pluto.radiusKm, 1188.3)
+  assert.ok(atmosphereProfiles.pluto.aerosolScattering[2] > atmosphereProfiles.pluto.aerosolScattering[0])
+  assert.equal(CERES_DETAIL_PROFILE.visibilityLift, bodyRegistry.ceres.visibilityLift)
+})
+
+for (const [id, parentId, offsetFn, minKm, maxKm, maxErrKm] of [
+  ['miranda', 'uranus', mirandaOffset, 129000, 131000, 2200],
+  ['ariel', 'uranus', arielOffset, 190000, 192000, 900],
+  ['umbriel', 'uranus', umbrielOffset, 264000, 267000, 1800],
+  ['titania', 'uranus', titaniaOffset, 435000, 438000, 2200],
+  ['oberon', 'uranus', oberonOffset, 582000, 585000, 2200],
+  ['triton', 'neptune', tritonOffset, 354000, 355500, 200],
+]) {
+  test(`${id} follows ${parentId} within its 1900–2049 JPL Horizons envelope`, () => {
+    const reference = JSON.parse(readFileSync(new URL(`./fixtures/${id}/orbit-reference.json`, import.meta.url)))
+    const tilt = 23.43928 * Math.PI / 180
+    for (const sample of reference.samples) {
+      const date = new Date(sample.date)
+      const p = offsetFn(date)
+      const parent = positionAt(parentId, date)
+      const moon = positionAt(id, date)
+      const distKm = Math.hypot(moon.x - parent.x, moon.y - parent.y, moon.z - parent.z) * 149597870.7
+      assert.ok(distKm > minKm && distKm < maxKm, `${id} distance ${distKm.toFixed(1)} km out of [${minKm}, ${maxKm}]`)
+      const equatorial = [p.x, -Math.sin(tilt) * p.y - Math.cos(tilt) * p.z, Math.cos(tilt) * p.y - Math.sin(tilt) * p.z].map(v => v * 149597870.7)
+      const error = Math.hypot(...equatorial.map((v, i) => v - sample.positionJ2000EquatorialKm[i]))
+      assert.ok(error < maxErrKm, `${id} ${sample.date}: orbit error ${error.toFixed(1)} km >= ${maxErrKm} km`)
+      const orientation = orientationAt(id, date)
+      assert.ok([orientation.ra, orientation.dec, orientation.w].every(Number.isFinite))
+    }
+    assert.ok(satellitePeriods[id] > 1 && satellitePeriods[id] < 15)
+  })
+}
+
+test('Triton registers tenuous blue limb haze and Umbriel registers documented visibility lift', () => {
+  assert.ok(isAtmosphereBody('triton'))
+  assert.ok(atmosphereBodyOrder.includes('triton'))
+  assert.equal(atmosphereProfiles.triton.radiusKm, 1352.6)
+  assert.ok(atmosphereProfiles.triton.aerosolScattering[2] > atmosphereProfiles.triton.aerosolScattering[0])
+  assert.equal(UMBRIEL_DETAIL_PROFILE.visibilityLift, bodyRegistry.umbriel.visibilityLift)
+  assert.deepEqual(planetRenderProfiles.miranda.referenceAxesMeters, [240400, 232900, 234200])
 })
