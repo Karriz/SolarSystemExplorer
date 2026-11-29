@@ -1,21 +1,13 @@
 import * as THREE from 'three'
 import type { TileAddress, TileBounds } from './surfaceTiles.ts'
+import { bodyDescriptors, type BodyId, type TerrainContract } from './bodyRegistry.ts'
 
-export const terrainBodies = ['moon', 'mars', 'mercury', 'venus', 'enceladus', 'titan', 'io', 'europa', 'ganymede', 'callisto'] as const
-export type TerrainBody = typeof terrainBodies[number]
-export function isTerrainBody(id: string): id is TerrainBody { return terrainBodies.some(body => body === id) }
-const adapters: Record<TerrainBody, { radius: number; scale: number; frame: string }> = {
-  moon: { radius: 1737400, scale: .5, frame: 'MEAN EARTH/POLAR AXIS OF DE421' },
-  mars: { radius: 3389500, scale: 1, frame: 'IAU2000' },
-  mercury: { radius: 2439400, scale: .5, frame: 'MESSENGER MDIS body-fixed' },
-  venus: { radius: 6051000, scale: 1, frame: 'Magellan body-fixed' },
-  enceladus: { radius: 252100, scale: 1, frame: 'IAU_ENCELADUS / Schenk 2024' },
-  titan: { radius: 2575000, scale: 1, frame: 'IAU_TITAN / Corlies 2017' },
-  europa: { radius: 1560800, scale: 1, frame: 'IAU_EUROPA / USGS controlled 2021' },
-  ganymede: { radius: 2631200, scale: 1, frame: 'IAU_GANYMEDE / SIM 3237 constrained' },
-  callisto: { radius: 2410300, scale: 1, frame: 'IAU_CALLISTO / Nomenclature constrained' },
-  io: { radius: 1821600, scale: 1, frame: 'IAU_IO / White 2014' },
-}
+export const terrainBodies = bodyDescriptors.filter(d => d.terrain).map(d => d.id) as BodyId[]
+export type TerrainBody = BodyId
+const adapters = Object.fromEntries(
+  bodyDescriptors.filter(d => d.terrain).map(d => [d.id, d.terrain!]),
+) as Partial<Record<BodyId, TerrainContract>>
+export function isTerrainBody(id: string): id is TerrainBody { return Object.hasOwn(adapters, id) }
 export type TerrainTileInfo = { min: number; max: number; error: number; bytes: number; sha256: string }
 export type TerrainIndexPage = { url: string; bytes: number; sha256: string }
 export type TerrainManifest = {
@@ -38,12 +30,14 @@ function validTile(t: TerrainTileInfo, m: TerrainManifest) {
 
 export function parseTerrainManifest(value: unknown): TerrainManifest {
   const m = value as TerrainManifest
-  if (!m || !isTerrainBody(m.body) || (m.schema !== 1 && m.schema !== 2) || (m.schema === 1 && m.body !== 'moon')
+  const contract = m && isTerrainBody(m.body) ? adapters[m.body] : undefined
+  if (!m || !contract || (m.schema !== 1 && m.schema !== 2) || (m.schema === 1 && m.body !== 'moon')
     || m.grid !== 'geographic-2x1' || m.encoding !== 'gzip-int16-le'
-    || m.referenceRadiusMeters !== adapters[m.body].radius || m.scaleMeters !== adapters[m.body].scale
-    || m.frame !== adapters[m.body].frame || m.longitude !== 'east-positive-minus180-to180' || m.rowOrder !== 'north-to-south'
+    || m.referenceRadiusMeters !== contract.radius || m.scaleMeters !== contract.scale
+    || m.frame !== contract.frame || m.longitude !== 'east-positive-minus180-to180' || m.rowOrder !== 'north-to-south'
     || m.offsetMeters !== 0 || m.tileUrl !== 'tiles/{z}/{x}/{y}.bin'
-    || (m.sampleSize !== 65 && !(m.schema === 2 && (m.body === 'moon' || m.body === 'mars' || m.body === 'enceladus' || m.body === 'titan' || m.body === 'io' || m.body === 'europa' || m.body === 'ganymede' || m.body === 'callisto') && m.sampleSize === 129)) || !Number.isInteger(m.maxZoom) || m.maxZoom < 0 || m.maxZoom > (m.body === 'mars' ? 9 : 8)
+    || (m.sampleSize !== 65 && !(m.schema === 2 && contract.allow129 && m.sampleSize === 129))
+    || !Number.isInteger(m.maxZoom) || m.maxZoom < 0 || m.maxZoom > (contract.maxZoom ?? 8)
     || !Number.isFinite(m.minHeightMeters) || !Number.isFinite(m.maxHeightMeters)
     || m.minHeightMeters < -32767 * m.scaleMeters || m.maxHeightMeters > 32767 * m.scaleMeters || m.minHeightMeters > m.maxHeightMeters
     || !m.tiles || typeof m.credit !== 'string' || typeof m.sourceUrl !== 'string'
@@ -56,10 +50,11 @@ export function parseTerrainManifest(value: unknown): TerrainManifest {
     if (!validTile(m.tiles[`${z}/${x}/${y}`], m)) throw new Error('Incomplete or invalid terrain tile index')
   }
   if (m.schema === 2 && m.maxZoom > 3) {
+    const maxPageBytes = contract.maxIndexPageBytes ?? 512000
     for (let x = 0; x < 16; x++) for (let y = 0; y < 8; y++) {
       const page = m.indexPages!.pages[`${x}/${y}`]
       if (!page || page.url !== `indices/${x}/${y}.json` || !Number.isInteger(page.bytes)
-        || page.bytes <= 0 || page.bytes > (m.body === 'mars' && m.maxZoom === 9 ? 1024000 : 512000) || !/^[a-f0-9]{64}$/.test(page.sha256)) throw new Error('Invalid terrain metadata page')
+        || page.bytes <= 0 || page.bytes > maxPageBytes || !/^[a-f0-9]{64}$/.test(page.sha256)) throw new Error('Invalid terrain metadata page')
     }
   }
   return m

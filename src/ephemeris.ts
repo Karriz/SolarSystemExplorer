@@ -1,36 +1,83 @@
 // JPL approximate planetary elements, valid 1800–2050. Units: AU and degrees.
 // Source: https://ssd.jpl.nasa.gov/planets/approx_pos.html
-export type BodyId = 'sun' | 'mercury' | 'venus' | 'earth' | 'moon' | 'mars' | 'jupiter' | 'io' | 'europa' | 'ganymede' | 'callisto' | 'saturn' | 'enceladus' | 'titan' | 'uranus' | 'neptune'
+import {
+  bodyInfo,
+  bodyOrder,
+  parentOf,
+  planetOrder,
+  satelliteOrder,
+  satelliteParents,
+  type BodyId,
+} from './bodyRegistry.ts'
+
+export { bodyInfo, bodyOrder, parentOf, planetOrder, satelliteOrder, satelliteParents }
+export type { BodyId }
 export type Vec3 = { x: number; y: number; z: number }
 type Elements = { base: number[]; rate: number[] }
 
-const DEG = Math.PI / 180
-const AU_KM = 149_597_870.7
-export const bodyInfo: Record<BodyId, { name: string; kind: string; radiusKm: number; color: string; description: string }> = {
-  sun: { name: 'Sun', kind: 'STAR', radiusKm: 695700, color: '#ffc96b', description: 'The star at the center of our Solar System.' },
-  mercury: { name: 'Mercury', kind: 'TERRESTRIAL PLANET', radiusKm: 2439.7, color: '#b4aaa0', description: 'A small, cratered world closest to the Sun.' },
-  venus: { name: 'Venus', kind: 'TERRESTRIAL PLANET', radiusKm: 6051.8, color: '#e2bb83', description: 'A rocky planet wrapped in dense clouds.' },
-  earth: { name: 'Earth', kind: 'TERRESTRIAL PLANET', radiusKm: 6371, color: '#5b9dda', description: 'Our home world, with oceans and life.' },
-  moon: { name: 'Moon', kind: 'NATURAL SATELLITE', radiusKm: 1737.4, color: '#bdbbb6', description: 'Earth’s natural satellite and the first world humans visited.' },
-  mars: { name: 'Mars', kind: 'TERRESTRIAL PLANET', radiusKm: 3389.5, color: '#dc8063', description: 'The red planet, home to giant volcanoes and ancient riverbeds.' },
-  jupiter: { name: 'Jupiter', kind: 'GAS GIANT', radiusKm: 69911, color: '#d5a886', description: 'The largest planet in the Solar System.' },
-  io: { name: 'Io', kind: 'NATURAL SATELLITE', radiusKm: 1821.6, color: '#d9c28f', description: 'Jupiter’s volcanic moon, with sulfur-rich plains, dark lava flows and isolated mountains.' },
-  europa: { name: 'Europa', kind: 'NATURAL SATELLITE', radiusKm: 1560.8, color: '#d4d0bb', description: 'Jupiter’s icy moon, crossed by long ridges and bands above a hidden ocean.' },
-  ganymede: { name: 'Ganymede', kind: 'NATURAL SATELLITE', radiusKm: 2631.2, color: '#a89f93', description: 'Jupiter’s largest moon, with ancient dark cratered regions and bright grooved terrain.' },
-  callisto: { name: 'Callisto', kind: 'NATURAL SATELLITE', radiusKm: 2410.3, color: '#837568', description: 'Jupiter’s outermost Galilean moon, an ancient dark icy world scarred by dense craters and multi-ring basins.' },
-  saturn: { name: 'Saturn', kind: 'GAS GIANT', radiusKm: 58232, color: '#dec99d', description: 'A gas giant known for its broad ring system.' },
-  enceladus: { name: 'Enceladus', kind: 'NATURAL SATELLITE', radiusKm: 252.1, color: '#e5e9eb', description: 'Saturn’s bright icy moon, with fractured terrain and an active south polar region.' },
-  titan: { name: 'Titan', kind: 'NATURAL SATELLITE', radiusKm: 2575, color: '#d6a256', description: 'Saturn’s largest moon, shrouded in dense nitrogen-methane haze above hydrocarbon seas and icy highlands.' },
-  uranus: { name: 'Uranus', kind: 'ICE GIANT', radiusKm: 25362, color: '#a7d8df', description: 'An ice giant with an extreme axial tilt.' },
-  neptune: { name: 'Neptune', kind: 'ICE GIANT', radiusKm: 24622, color: '#7095d7', description: 'A distant ice giant with fast-moving winds.' },
+/** Osculating J2000 ecliptic Keplerian elements (AU and degrees) for dwarf planets,
+ * asteroids and periodic comets. */
+export type HeliocentricElements = {
+  /** Semimajor axis (AU). */
+  a: number
+  /** Eccentricity (0 <= e < 1). */
+  e: number
+  /** Inclination to J2000 ecliptic (deg). */
+  i: number
+  /** Longitude of ascending node (deg). */
+  om: number
+  /** Argument of perihelion (deg). */
+  w: number
+  /** Mean anomaly at epoch (deg). */
+  ma: number
+  /** Epoch Julian Date (defaults to J2000 = 2451545.0). */
+  epochJd?: number
 }
 
-export const bodyOrder: BodyId[] = ['sun', 'mercury', 'venus', 'earth', 'moon', 'mars', 'jupiter', 'io', 'europa', 'ganymede', 'callisto', 'saturn', 'enceladus', 'titan', 'uranus', 'neptune']
-export const satelliteParents: Partial<Record<BodyId, BodyId>> = { moon: 'earth', io: 'jupiter', europa: 'jupiter', ganymede: 'jupiter', callisto: 'jupiter', enceladus: 'saturn', titan: 'saturn' }
-export const satellitePeriods: Partial<Record<BodyId, number>> = { moon: 27.321661, io: 360 / 203.4889538, europa: 360 / 101.3747235, ganymede: 360 / 50.3176081, callisto: 360 / 21.5710715, enceladus: 360 / 262.7318996, titan: 360 / 22.5769768 }
-export const satelliteOrder = bodyOrder.filter(id => satelliteParents[id])
-export const parentOf = (id: BodyId): BodyId => satelliteParents[id] ?? 'sun'
-export const planetOrder: BodyId[] = bodyOrder.filter(id => id !== 'sun' && !satelliteParents[id])
+/** General parent-relative inclined/eccentric Keplerian satellite orbit referenced
+ * to a Laplace or equatorial pole (RA, Dec in J2000 equatorial degrees). */
+export type KeplerianSatelliteOrbit = {
+  /** Semimajor axis (km). */
+  aKm: number
+  /** Eccentricity (0 <= e < 1). */
+  e: number
+  /** Inclination to the reference plane (deg; > 90 for retrograde). */
+  incDeg: number
+  /** Longitude of ascending node on the reference plane (deg), with optional rate (deg/day). */
+  nodeDeg: number
+  nodeRateDegPerDay?: number
+  /** Argument of periapsis (deg), with optional rate (deg/day). */
+  argPeriDeg: number
+  argPeriRateDegPerDay?: number
+  /** Mean anomaly at epoch (deg). */
+  ma0Deg: number
+  /** Mean motion (deg/day). */
+  rateDegPerDay: number
+  /** Reference plane pole in J2000 equatorial coordinates [baseDeg, degPerCentury]. */
+  ra: readonly [number, number]
+  dec: readonly [number, number]
+  /** Epoch Julian Date (defaults to J2000 = 2451545.0). */
+  epochJd?: number
+}
+
+const DEG = Math.PI / 180
+const AU_KM = 149_597_870.7
+const GAUSS_K_DEG_PER_DAY = 0.9856076686 // sqrt(GM_sun) in deg/day at 1 AU
+
+export const satellitePeriods: Partial<Record<BodyId, number>> = {
+  moon: 27.321661,
+  io: 360 / 203.4889538,
+  europa: 360 / 101.3747235,
+  ganymede: 360 / 50.3176081,
+  callisto: 360 / 21.5710715,
+  mimas: 360 / 381.9945550,
+  enceladus: 360 / 262.7318996,
+  tethys: 360 / 190.6979085,
+  dione: 360 / 131.5349316,
+  rhea: 360 / 79.6900478,
+  titan: 360 / 22.5769768,
+  iapetus: 360 / 4.5376693,
+}
 
 // Columns: semimajor axis, eccentricity, inclination, mean longitude,
 // longitude of perihelion, longitude of ascending node.
@@ -48,32 +95,95 @@ const elements: Record<string, Elements> = {
 export function julianDate(date: Date): number { return date.getTime() / 86400000 + 2440587.5 }
 export function radiusAu(id: BodyId): number { return bodyInfo[id].radiusKm / AU_KM }
 
-function planetPosition(id: BodyId, date: Date, phase = 0): Vec3 {
-  const entry = elements[id]
-  const t = (julianDate(date) - 2451545) / 36525
-  const [a, e, inclination, longitude, perihelion, node] = entry.base.map((v, i) => v + entry.rate[i] * t)
-  const meanAnomaly = ((longitude - perihelion) % 360) * DEG + phase
-  let eccentricAnomaly = meanAnomaly
-  for (let i = 0; i < 12; i++) {
-    const delta = (eccentricAnomaly - e * Math.sin(eccentricAnomaly) - meanAnomaly) / (1 - e * Math.cos(eccentricAnomaly))
-    eccentricAnomaly -= delta
+/** Solve Kepler's equation E - e*sin(E) = M for elliptical orbits (0 <= e < 1)
+ * using Halley's method with a reliable initial guess for high eccentricity. */
+export function solveEllipticalKepler(meanAnomalyRad: number, e: number): number {
+  const m = ((meanAnomalyRad + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI
+  let E = e < 0.8 ? m + e * Math.sin(m) : Math.sign(m || 1) * Math.PI
+  for (let i = 0; i < 20; i++) {
+    const s = Math.sin(E), c = Math.cos(E)
+    const f = E - e * s - m
+    const fp = 1 - e * c
+    const fpp = e * s
+    const delta = f / (fp - 0.5 * f * fpp / fp)
+    E -= delta
     if (Math.abs(delta) < 1e-12) break
   }
-  const xp = a * (Math.cos(eccentricAnomaly) - e)
-  const yp = a * Math.sqrt(1 - e * e) * Math.sin(eccentricAnomaly)
-  const omega = (perihelion - node) * DEG
-  const ascending = node * DEG
-  const inc = inclination * DEG
-  const x = (Math.cos(omega) * Math.cos(ascending) - Math.sin(omega) * Math.sin(ascending) * Math.cos(inc)) * xp + (-Math.sin(omega) * Math.cos(ascending) - Math.cos(omega) * Math.sin(ascending) * Math.cos(inc)) * yp
+  return E
+}
+
+function eclipticToScene(a: number, e: number, incRad: number, nodeRad: number, omegaRad: number, E: number): Vec3 {
+  const xp = a * (Math.cos(E) - e)
+  const yp = a * Math.sqrt(Math.max(0, 1 - e * e)) * Math.sin(E)
+  const co = Math.cos(omegaRad), so = Math.sin(omegaRad)
+  const cn = Math.cos(nodeRad), sn = Math.sin(nodeRad)
+  const ci = Math.cos(incRad), si = Math.sin(incRad)
+  const x = (co * cn - so * sn * ci) * xp + (-so * cn - co * sn * ci) * yp
   // Scene axes are right-handed: +Y is ecliptic north, so conventional
   // ecliptic +Y maps to scene -Z.
-  const z = -((Math.cos(omega) * Math.sin(ascending) + Math.sin(omega) * Math.cos(ascending) * Math.cos(inc)) * xp + (-Math.sin(omega) * Math.sin(ascending) + Math.cos(omega) * Math.cos(ascending) * Math.cos(inc)) * yp)
-  const y = Math.sin(omega) * Math.sin(inc) * xp + Math.cos(omega) * Math.sin(inc) * yp
+  const z = -((co * sn + so * cn * ci) * xp + (-so * sn + co * cn * ci) * yp)
+  const y = so * si * xp + co * si * yp
   return { x, y, z }
 }
 
-// Trace one orbit using the same elements and epoch as the planet marker.
-// The first point is exactly the planet's current calculated position.
+/** Evaluate heliocentric J2000 scene coordinates from osculating Keplerian elements. */
+export function heliocentricKeplerianPosition(el: HeliocentricElements, date: Date, eccentricOffsetRad = 0): Vec3 {
+  const epoch = el.epochJd ?? 2451545
+  const days = julianDate(date) - epoch
+  const meanMotionDeg = GAUSS_K_DEG_PER_DAY / (el.a * Math.sqrt(el.a))
+  const meanAnomaly = ((el.ma + meanMotionDeg * days) % 360) * DEG
+  const E = solveEllipticalKepler(meanAnomaly, el.e) + eccentricOffsetRad
+  return eclipticToScene(el.a, el.e, el.i * DEG, el.om * DEG, el.w * DEG, E)
+}
+
+/** Evaluate parent-relative J2000 scene offset (AU) for a general inclined/eccentric
+ * satellite orbit referenced to a Laplace/equatorial pole. */
+export function keplerianSatelliteOffset(orbit: KeplerianSatelliteOrbit, date: Date, eccentricOffsetRad = 0): Vec3 {
+  const jd = julianDate(date)
+  const dEpoch = jd - (orbit.epochJd ?? 2451545)
+  const t = (jd - 2451545) / 36525
+  const ra = (orbit.ra[0] + orbit.ra[1] * t) * DEG
+  const dec = (orbit.dec[0] + orbit.dec[1] * t) * DEG
+  const meanAnomaly = ((orbit.ma0Deg + orbit.rateDegPerDay * dEpoch) % 360) * DEG
+  const E = solveEllipticalKepler(meanAnomaly, orbit.e) + eccentricOffsetRad
+  const aAu = orbit.aKm / AU_KM
+  const xp = aAu * (Math.cos(E) - orbit.e)
+  const yp = aAu * Math.sqrt(Math.max(0, 1 - orbit.e * orbit.e)) * Math.sin(E)
+  const node = (orbit.nodeDeg + (orbit.nodeRateDegPerDay ?? 0) * dEpoch) * DEG
+  const omega = (orbit.argPeriDeg + (orbit.argPeriRateDegPerDay ?? 0) * dEpoch) * DEG
+  const inc = orbit.incDeg * DEG
+  const co = Math.cos(omega), so = Math.sin(omega)
+  const cn = Math.cos(node), sn = Math.sin(node)
+  const ci = Math.cos(inc), si = Math.sin(inc)
+  // Position in the reference plane basis (X = ascending node on J2000 equator, Z = pole, Y = Z × X).
+  const px = (co * cn - so * sn * ci) * xp + (-so * cn - co * sn * ci) * yp
+  const py = (co * sn + so * cn * ci) * xp + (-so * sn + co * cn * ci) * yp
+  const pz = so * si * xp + co * si * yp
+  const bx = { x: -Math.sin(ra), y: Math.cos(ra), z: 0 }
+  const bz = { x: Math.cos(dec) * Math.cos(ra), y: Math.cos(dec) * Math.sin(ra), z: Math.sin(dec) }
+  const by = { x: bz.y * bx.z - bz.z * bx.y, y: bz.z * bx.x - bz.x * bx.z, z: bz.x * bx.y - bz.y * bx.x }
+  const eqX = px * bx.x + py * by.x + pz * bz.x
+  const eqY = px * bx.y + py * by.y + pz * bz.y
+  const eqZ = px * bx.z + py * by.z + pz * bz.z
+  const tilt = 23.43928 * DEG
+  return {
+    x: eqX,
+    y: -Math.sin(tilt) * eqY + Math.cos(tilt) * eqZ,
+    z: -Math.cos(tilt) * eqY - Math.sin(tilt) * eqZ,
+  }
+}
+
+function planetPosition(id: BodyId, date: Date, eccentricOffsetRad = 0): Vec3 {
+  const entry = elements[id]
+  const t = (julianDate(date) - 2451545) / 36525
+  const [a, e, inclination, longitude, perihelion, node] = entry.base.map((v, i) => v + entry.rate[i] * t)
+  const meanAnomaly = ((longitude - perihelion) % 360) * DEG
+  const E = solveEllipticalKepler(meanAnomaly, e) + eccentricOffsetRad
+  return eclipticToScene(a, e, inclination * DEG, node * DEG, (perihelion - node) * DEG, E)
+}
+
+// Trace one orbit using uniform eccentric-anomaly steps so eccentric perihelia stay smooth.
+// The first point is exactly the body's current calculated position.
 export function orbitPathAt(id: BodyId, date: Date, samples = 240): Vec3[] {
   return Array.from({ length: samples }, (_, i) => planetPosition(id, date, 2 * Math.PI * i / samples))
 }
@@ -99,9 +209,14 @@ export function positionAt(id: BodyId, date: Date): Vec3 {
     const offset = moonOffset(date)
     return { x: earth.x + offset.x, y: earth.y + offset.y, z: earth.z + offset.z }
   }
-  if (id === 'enceladus' || id === 'titan' || id === 'io' || id === 'europa' || id === 'ganymede' || id === 'callisto') {
+  if (Object.hasOwn(keplerianSatelliteOrbits, id)) {
     const parent = planetPosition(parentOf(id), date)
-    const offset = meanSatelliteOffset(id, date)
+    const offset = keplerianSatelliteOffset(keplerianSatelliteOrbits[id as keyof typeof keplerianSatelliteOrbits], date)
+    return { x: parent.x + offset.x, y: parent.y + offset.y, z: parent.z + offset.z }
+  }
+  if (Object.hasOwn(meanSatelliteOrbits, id)) {
+    const parent = planetPosition(parentOf(id), date)
+    const offset = meanSatelliteOffset(id as keyof typeof meanSatelliteOrbits, date)
     return { x: parent.x + offset.x, y: parent.y + offset.y, z: parent.z + offset.z }
   }
   return planetPosition(id, date)
@@ -109,9 +224,30 @@ export function positionAt(id: BodyId, date: Date): Vec3 {
 
 /** Mean circular Saturn-relative orbit, independently phase-anchored to JPL
  * Horizons at J2000. Eccentricity, inclination and physical libration are
- * omitted. This visual model is not an eclipse-prediction ephemeris. */
+ * omitted except the 70.6-year Mimas-Tethys 2:1 resonance libration (NAIF S5).
+ * This visual model is not an eclipse-prediction ephemeris. */
+export function mimasOffset(date: Date): Vec3 {
+  return meanSatelliteOffset('mimas', date)
+}
+
 export function enceladusOffset(date: Date): Vec3 {
   return meanSatelliteOffset('enceladus', date)
+}
+
+export function tethysOffset(date: Date): Vec3 {
+  return meanSatelliteOffset('tethys', date)
+}
+
+export function dioneOffset(date: Date): Vec3 {
+  return meanSatelliteOffset('dione', date)
+}
+
+export function rheaOffset(date: Date): Vec3 {
+  return meanSatelliteOffset('rhea', date)
+}
+
+export function iapetusOffset(date: Date): Vec3 {
+  return keplerianSatelliteOffset(keplerianSatelliteOrbits.iapetus, date)
 }
 
 export function ioOffset(date: Date): Vec3 {
@@ -134,20 +270,52 @@ export function titanOffset(date: Date): Vec3 {
   return meanSatelliteOffset('titan', date)
 }
 
-const meanSatelliteOrbits = {
+type MeanSatelliteOrbit = {
+  radiusKm: number
+  phase: number
+  rate: number
+  ra: readonly [number, number]
+  dec: readonly [number, number]
+  libration?: { ampDeg: number; phaseDeg: number; rateDegPerCentury: number }
+}
+
+const meanSatelliteOrbits: Record<'callisto' | 'dione' | 'enceladus' | 'europa' | 'ganymede' | 'io' | 'mimas' | 'rhea' | 'tethys' | 'titan', MeanSatelliteOrbit> = {
   callisto: { radiusKm: 1882700, phase: -98.7920553538917, rate: 21.5710715, ra: [268.72, -.009], dec: [64.83, .003] },
+  dione: { radiusKm: 377415, phase: -3.32137783180227, rate: 131.5349316, ra: [40.66, -.036], dec: [83.52, -.004] },
   enceladus: { radiusKm: 238037, phase: 2.4017741738546037, rate: 262.7318996, ra: [40.66, -.036], dec: [83.52, -.004] },
   europa: { radiusKm: 671100, phase: 34.15058196604563, rate: 101.3747235, ra: [268.08, -.009], dec: [64.51, .003] },
   ganymede: { radiusKm: 1070400, phase: 41.49951523423481, rate: 50.3176081, ra: [268.20, -.009], dec: [64.57, .003] },
   io: { radiusKm: 421700, phase: -160.28193631371676, rate: 203.4889538, ra: [268.05, -.009], dec: [64.50, .003] },
+  mimas: { radiusKm: 185539, phase: -21.09813120090303, rate: 381.9945550, ra: [40.66, -.036], dec: [83.52, -.004], libration: { ampDeg: -44.85, phaseDeg: 316.45, rateDegPerCentury: 506.2 } },
+  rhea: { radiusKm: 527068, phase: -127.66382929224043, rate: 79.6900478, ra: [40.38, -.036], dec: [83.55, -.004] },
+  tethys: { radiusKm: 294672, phase: 8.50071590405000, rate: 190.6979085, ra: [40.66, -.036], dec: [83.52, -.004], libration: { ampDeg: 2.23, phaseDeg: 316.45, rateDegPerCentury: 506.2 } },
   titan: { radiusKm: 1221870, phase: -170.44067935680155, rate: 22.5769768, ra: [39.4827, 0], dec: [83.4279, 0] },
-} as const
+}
+
+const keplerianSatelliteOrbits: Record<'iapetus', KeplerianSatelliteOrbit> = {
+  // Inclined eccentric orbit referenced to Saturn's equator with secular nodal/apsidal rates
+  // anchored to JPL Horizons SAT441 across 1900–2049 (< 10,000 km envelope on a 3.56M km orbit).
+  iapetus: {
+    aKm: 3561092.9,
+    e: 0.0286023,
+    incDeg: 16.0232961,
+    nodeDeg: 253.9434849,
+    nodeRateDegPerDay: -0.0002765,
+    argPeriDeg: 348.0142958,
+    argPeriRateDegPerDay: 0.0005548,
+    ma0Deg: 207.9345924,
+    rateDegPerDay: 4.5376693,
+    ra: [40.589, -0.036],
+    dec: [83.537, -0.004],
+  },
+}
 
 function meanSatelliteOffset(id: keyof typeof meanSatelliteOrbits, date: Date): Vec3 {
   const orbit = meanSatelliteOrbits[id]
   const d = julianDate(date) - 2451545, t = d / 36525
   const ra = (orbit.ra[0] + orbit.ra[1] * t) * DEG, dec = (orbit.dec[0] + orbit.dec[1] * t) * DEG
-  const w = ((orbit.phase + orbit.rate * d) % 360) * DEG
+  const lib = orbit.libration ? orbit.libration.ampDeg * Math.sin((orbit.libration.phaseDeg + orbit.libration.rateDegPerCentury * t) * DEG) : 0
+  const w = ((orbit.phase + orbit.rate * d + lib) % 360) * DEG
   const node = { x: -Math.sin(ra), y: Math.cos(ra), z: 0 }
   const pole = { x: Math.cos(dec) * Math.cos(ra), y: Math.cos(dec) * Math.sin(ra), z: Math.sin(dec) }
   // Rodrigues rotation of the equatorial ascending-node vector about the pole.

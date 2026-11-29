@@ -12,11 +12,42 @@ export function heightAddress(lat:number,lon:number,z:number):TileAddress{
     y:Math.min(n-1,Math.max(0,Math.floor((90-lat)/180*n)))}
 }
 
+const terrainCatalogCache = new WeakMap<typeof fetch, Map<string, Promise<Record<string, string>>>>()
+
+async function fetchTerrainCatalog(baseUrl: string): Promise<Record<string, string>> {
+  const fetcher = globalThis.fetch
+  let byBase = terrainCatalogCache.get(fetcher)
+  if (!byBase) {
+    byBase = new Map()
+    terrainCatalogCache.set(fetcher, byBase)
+  }
+  const cached = byBase.get(baseUrl)
+  if (cached) return cached
+  const promise = (async () => {
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 15000)
+    try {
+      const catalog = await fetcher(new URL('catalog.json', baseUrl), { signal: controller.signal })
+      if (!catalog.ok) throw Error('Terrain catalog unavailable')
+      const index = await catalog.json()
+      if (index.schema !== 1 || !index.bodies || typeof index.bodies !== 'object') throw Error('Invalid terrain catalog')
+      return index.bodies as Record<string, string>
+    } finally {
+      clearTimeout(timeout)
+    }
+  })()
+  byBase.set(baseUrl, promise)
+  promise.catch(() => { if (byBase.get(baseUrl) === promise) byBase.delete(baseUrl) })
+  return promise
+}
+
 /** Numeric geographic tiles, independent of the rendering projection. Cube
  * meshes keep their heights after data eviction; caches never select LOD. */
 export class PlanetHeightSource {
   manifest?:TerrainManifest
   failedManifest=false
+  private manifestLoading=false
+  private manifestRetryAt=0
   private byteBudget=64*1024*1024
   get budget(){return this.byteBudget}
   private manifestUrl=''
@@ -33,26 +64,33 @@ export class PlanetHeightSource {
   private changed:()=>void
   private createDecoder:()=>Decoder
   private bodyId:TerrainBody
-  constructor(baseUrl:string,changed:()=>void=()=>{},createDecoder:()=>Decoder=()=>new TerrainDecoder(),bodyId:TerrainBody='moon'){
+  constructor(baseUrl:string,changed:()=>void=()=>{},createDecoder:()=>Decoder=()=>new TerrainDecoder(),bodyId:TerrainBody='moon',lazy=false){
     this.bodyId=bodyId;this.baseUrl=baseUrl;this.changed=changed;this.createDecoder=createDecoder
+    if(!lazy)void this.loadManifest()
+  }
+  ensureManifest(now=performance.now()){
+    if(this.disposed||this.manifest||this.manifestLoading)return
+    if(this.failedManifest&&now<this.manifestRetryAt)return
+    this.failedManifest=false
     void this.loadManifest()
   }
   private async loadManifest(){
+    if(this.disposed||this.manifest||this.manifestLoading)return
+    this.manifestLoading=true
     const timeout=setTimeout(()=>this.controller.abort(),15000)
     try{
-      const catalog=await fetch(new URL('catalog.json',this.baseUrl),{signal:this.controller.signal})
-      if(!catalog.ok)throw Error('Terrain catalog unavailable')
-      const index=await catalog.json()
-      if(index.schema!==1||typeof index.bodies?.[this.bodyId]!=='string')throw Error('Invalid terrain catalog')
-      this.manifestUrl=new URL(index.bodies[this.bodyId],this.baseUrl).href
+      const bodies=await fetchTerrainCatalog(this.baseUrl)
+      if(this.disposed)return
+      if(typeof bodies[this.bodyId]!=='string')throw Error('Invalid terrain catalog')
+      this.manifestUrl=new URL(bodies[this.bodyId],this.baseUrl).href
       if(!this.manifestUrl.startsWith(this.baseUrl))throw Error('Terrain outside release root')
       const response=await fetch(this.manifestUrl,{signal:this.controller.signal})
       if(!response.ok)throw Error('Terrain manifest unavailable')
       const manifest=parseTerrainManifest(await response.json())
       if(manifest.body!==this.bodyId)throw Error('Wrong body')
       if(!this.disposed)this.manifest=manifest
-    }catch{if(!this.disposed)this.failedManifest=true}
-    finally{clearTimeout(timeout);if(!this.disposed)this.changed()}
+    }catch{if(!this.disposed){this.failedManifest=true;this.manifestRetryAt=performance.now()+30000}}
+    finally{this.manifestLoading=false;clearTimeout(timeout);if(!this.disposed)this.changed()}
   }
   ready(keys:Map<string,TileAddress>){return [...keys.keys()].every(key=>!!this.tiles.get(key)?.heights)}
   sample(lat:number,lon:number,z:number):number{

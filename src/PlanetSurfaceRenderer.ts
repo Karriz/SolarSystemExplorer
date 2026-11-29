@@ -29,7 +29,9 @@ export class PlanetSurfaceRenderer {
   private readonly liquid?: LiquidMaterialState
   private disposed = false
   private started = false
+  private generation = 0
   private colorMode: SurfaceColorMode = 'loading'
+  private readonly createFallbackTexture?: () => THREE.Texture
 
   readonly id: SolidSurfaceBody
   readonly state: SurfaceState
@@ -44,13 +46,15 @@ export class PlanetSurfaceRenderer {
     onTerrainStatus: (status: TerrainStatus) => void,
     onColorStatus: (body: SolidSurfaceBody, status: SurfaceColorStatus) => void,
     atmosphericLighting?: AtmosphericLighting,
-    planetaryLighting?: PlanetaryLightingState) {
+    planetaryLighting?: PlanetaryLightingState,
+    createFallbackTexture?: () => THREE.Texture) {
     this.id = id
     this.body = body
     this.state = state
     this.renderer = renderer
     this.hillshadeEnabled = hillshadeEnabled
     this.onColorStatus = onColorStatus
+    this.createFallbackTexture = createFallbackTexture
     const profile: SolidSurfaceProfile = planetRenderProfiles[id]
     this.material = body.material as THREE.MeshStandardMaterial
     state.colorSharpen.value = 0
@@ -75,11 +79,11 @@ export class PlanetSurfaceRenderer {
       hillshadeEnabled, id, this.hillshade, profile, air && atmosphericLighting ? { state: atmosphericLighting, profile: air } : undefined, this.liquid, planetaryLighting)
   }
 
-  private async loadColor() {
+  private async loadColor(gen: number) {
     for (const mode of ['compact', 'original'] as const) {
       try {
         const texture = await this.color.load(mode)
-        if (!texture || this.disposed) {
+        if (!texture || this.disposed || this.generation !== gen) {
           if (texture) disposeColorTexture(texture)
           return
         }
@@ -95,26 +99,61 @@ export class PlanetSurfaceRenderer {
         this.onColorStatus(this.id, { mode, message: mode === 'compact' ? '' : (profile.fallbackColor?.message ?? 'Default color unavailable · showing original image') })
         return
       } catch {
-        if (this.disposed) return
+        if (this.disposed || this.generation !== gen) return
       }
     }
     this.colorMode = 'unavailable'
     this.onColorStatus(this.id, { mode: 'unavailable', message: 'Color unavailable · showing placeholder surface' })
   }
 
-  private loadDetail() {
+  private loadDetail(gen: number) {
     if (!planetRenderProfiles[this.id].generatedDetail) return
-    loadSurfaceDetail(this.id, this.state, this.renderer, () => this.disposed)
+    loadSurfaceDetail(this.id, this.state, this.renderer, () => this.disposed || this.generation !== gen)
+  }
+
+  get resident() { return this.started }
+
+  /** Release 4K color, detail, liquid and hillshade base textures when evicted
+   * by the scene-wide VRAM LRU cache; revisiting reloads seamlessly. */
+  evict() {
+    if (!this.started || this.disposed) return
+    this.generation++
+    this.started = false
+    this.colorMode = 'loading'
+    this.color.cancel()
+    const hadLoadedColor = this.material.map === this.color.texture
+    if (hadLoadedColor) {
+      const fallback = this.createFallbackTexture?.() ?? null
+      this.material.map = fallback
+      this.material.emissiveMap = fallback
+      this.material.needsUpdate = true
+    }
+    this.color.replace(undefined)
+    for (const layer of [
+      { map: this.state.detailMap, ready: this.state.detailMapReady },
+      { map: this.state.mediumDetailMap, ready: this.state.mediumDetailReady },
+    ]) {
+      layer.map.value?.dispose()
+      layer.map.value = null
+      layer.ready.value = 0
+    }
+    if (this.liquid) {
+      this.liquid.mask.value?.dispose()
+      this.liquid.mask.value = null
+      this.liquid.ready.value = 0
+    }
+    this.hillshade.releaseBase()
   }
 
   update(camera: THREE.PerspectiveCamera, viewportHeight: number, now: number, selected: boolean) {
     if (this.disposed) return
     if (selected && !this.started) {
       this.started = true
+      const gen = ++this.generation
       this.onColorStatus(this.id, { mode: 'loading', message: 'Loading surface color…' })
-      void this.loadColor()
-      this.loadDetail()
-      if (this.liquid) loadLiquidMask(this.id, this.liquid, this.renderer, () => this.disposed)
+      void this.loadColor(gen)
+      this.loadDetail(gen)
+      if (this.liquid) loadLiquidMask(this.id, this.liquid, this.renderer, () => this.disposed || this.generation !== gen)
     }
     if (this.liquid) this.liquid.time.value = now / 1000
     this.body.updateWorldMatrix(true, false)
@@ -124,7 +163,7 @@ export class PlanetSurfaceRenderer {
       selected && this.hillshadeEnabled.value > 0)
   }
 
-  metrics() { return { color: this.colorMode, hillshade: this.hillshade.metrics() } }
+  metrics() { return { color: this.colorMode, resident: this.started, hillshade: this.hillshade.metrics() } }
 
   dispose() {
     this.disposed = true

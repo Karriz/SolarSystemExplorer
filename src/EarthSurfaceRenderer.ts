@@ -38,7 +38,6 @@ export class EarthSurfaceRenderer {
   private colorMode: SurfaceColorMode = 'loading'
   private lakeHeights = new Map<string, number>()
   private lakeAttempts = new Map<string, number>()
-  private waterRevision = 0
   private maskPlan: EarthMaskRequest[] = []
   private globalError = false
   private readonly body: THREE.Mesh
@@ -99,9 +98,17 @@ export class EarthSurfaceRenderer {
       if (hasDistance) {
         const count = width * height
         const interleaved = new Uint8Array(count * 2)
-        for (let i = 0; i < count; i++) {
-          interleaved[i * 2] = data[i]
-          interleaved[i * 2 + 1] = data[count + i]
+        const chunk = 2_097_152
+        for (let start = 0; start < count; start += chunk) {
+          const end = Math.min(count, start + chunk)
+          for (let i = start; i < end; i++) {
+            interleaved[i * 2] = data[i]
+            interleaved[i * 2 + 1] = data[count + i]
+          }
+          if (end < count) {
+            await new Promise(resolve => setTimeout(resolve, 0))
+            if (this.disposed) return
+          }
         }
         textureData = interleaved
       } else if (width === 2048) {
@@ -135,8 +142,8 @@ export class EarthSurfaceRenderer {
   update(camera: THREE.PerspectiveCamera, _height: number, now: number, selected: boolean) {
     if (this.disposed) return
     // More silhouette samples prevent a sawtooth ground horizon on the
-    // reference globe. Measured regional meshes are untouched.
-    if (selected && !this.closeGeometry) this.closeGeometry = new THREE.SphereGeometry((this.overviewGeometry as THREE.SphereGeometry).parameters.radius, 512, 256)
+    // reference globe while keeping initial Earth focus fast (<2 ms build).
+    if (selected && !this.closeGeometry) this.closeGeometry = new THREE.SphereGeometry((this.overviewGeometry as THREE.SphereGeometry).parameters.radius, 256, 128)
     this.body.geometry = selected ? this.closeGeometry! : this.overviewGeometry
     if (selected && !this.started) {
       this.started = true; void this.loadColor(); void this.loadGlobal(); this.loadClouds()
@@ -176,12 +183,22 @@ export class EarthSurfaceRenderer {
         const samples = water.shore.map(([lat, lon]) => this.terrain.sampleMeasuredHeight(lat, lon)).filter(Number.isFinite).sort((a, b) => a - b)
         // A bounded robust shoreline estimate; no guessed sea-level lake fallback.
         if (samples.length >= 3 && samples[Math.floor(samples.length * .75)] - samples[Math.floor(samples.length * .25)] < 30) {
-          this.lakeHeights.set(water.key, samples[Math.floor(samples.length * .25)]); this.waterRevision++
+          this.lakeHeights.set(water.key, samples[Math.floor(samples.length * .25)])
         }
       }
     }
   }
-  geometryVersion(address: TileAddress) { return `${this.vectors.entry(address)?.version ?? 0}/${this.waterRevision}` }
+  geometryVersion(address: TileAddress) {
+    const entry = this.vectors.entry(address)
+    const waters = entry?.mask?.waters
+    if (!waters?.length) return `${entry?.version ?? 0}/`
+    let lakeSig = ''
+    for (const water of waters) {
+      const h = this.lakeHeights.get(water.key)
+      if (h !== undefined) lakeSig += `${water.key}:${Math.round(h)},`
+    }
+    return `${entry?.version ?? 0}/${lakeSig}`
+  }
   waterHeights(address: TileAddress, bounds: TileBounds, size: number, heights: Float32Array) {
     const entry = this.vectors.entry(address)
     // A generalized parent may omit small islands. It can supply temporary

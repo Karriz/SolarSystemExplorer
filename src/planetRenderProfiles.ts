@@ -1,5 +1,5 @@
 import type { BodyId } from './ephemeris'
-import { MARS_DETAIL_PROFILE, MOON_DETAIL_PROFILE, MERCURY_DETAIL_PROFILE, VENUS_DETAIL_PROFILE, ENCELADUS_DETAIL_PROFILE, TITAN_DETAIL_PROFILE, IO_DETAIL_PROFILE, EUROPA_DETAIL_PROFILE, GANYMEDE_DETAIL_PROFILE, CALLISTO_DETAIL_PROFILE, type SurfaceDetailProfile } from './planetSurfaceMaterial.ts'
+import { MARS_DETAIL_PROFILE, MOON_DETAIL_PROFILE, MERCURY_DETAIL_PROFILE, VENUS_DETAIL_PROFILE, MIMAS_DETAIL_PROFILE, ENCELADUS_DETAIL_PROFILE, TETHYS_DETAIL_PROFILE, DIONE_DETAIL_PROFILE, RHEA_DETAIL_PROFILE, TITAN_DETAIL_PROFILE, IAPETUS_DETAIL_PROFILE, IO_DETAIL_PROFILE, EUROPA_DETAIL_PROFILE, GANYMEDE_DETAIL_PROFILE, CALLISTO_DETAIL_PROFILE, type SurfaceDetailProfile } from './planetSurfaceMaterial.ts'
 import type { LiquidSurfaceProfile } from './liquidSurfaceMaterial.ts'
 
 export type SolidSurfaceProfile = {
@@ -63,6 +63,15 @@ export const planetRenderProfiles = {
     colorDescription: 'Visible-color approximation from Galileo bands; polar colors are inferred. Stereo terrain is completed with reconstructed volcanic plains. Nearby rock detail is illustrative.',
     terrainDescription: 'Stereo relief and reconstructed gaps · 1 km source grid',
   },
+  mimas: {
+    id: 'mimas', generatedDetail: true, originalColorWidth: 4096,
+    detail: MIMAS_DETAIL_PROFILE, cubeColorSampling: true,
+    referenceAxesMeters: [207800, 190600, 196700],
+    fallbackColor: { file: 'mimas-color-reference.png', message: 'Compact color unavailable · showing reconstructed Mimas ice reference' },
+    colorSource: { url: 'https://science.nasa.gov/photojournal/color-maps-of-mimas-2014/', label: 'Cassini-informed visible ice reconstruction', credit: 'NASA / JPL-Caltech / SSI / DLR / USGS; reconstructed visible color' },
+    colorDescription: 'Cassini DLR monochrome geography with restrained PIA18437-informed visible ice color, not calibrated global RGB. Terrain restores the NAIF triaxial figure and IAU/USGS named features (including Herschel) without a public global numeric DEM. Fine ice detail is generated.',
+    terrainDescription: 'NAIF triaxial figure & IAU/USGS nomenclature-constrained terrain · no public global DEM',
+  },
   enceladus: {
     id: 'enceladus', generatedDetail: true, originalColorWidth: 4096,
     detail: ENCELADUS_DETAIL_PROFILE, cubeColorSampling: true,
@@ -70,6 +79,42 @@ export const planetRenderProfiles = {
     fallbackColor: { file: 'enceladus-color-reference.png', message: 'Compact color unavailable · showing reconstructed ice reference' },
     colorSource: { url: 'https://science.nasa.gov/photojournal/color-maps-of-enceladus-2014/', label: 'Cassini-informed visible ice reconstruction', credit: 'NASA / JPL-Caltech / SSI / LPI; reconstructed visible color' },
     colorDescription: 'Cassini geography with inferred subtle visible ice color, not calibrated global RGB. Measured Schenk/McKinnon relief includes the reference ellipsoid; missing coverage is reconstructed. Fine ice detail is generated.',
+  },
+  tethys: {
+    id: 'tethys', generatedDetail: true, originalColorWidth: 4096,
+    detail: TETHYS_DETAIL_PROFILE, cubeColorSampling: true,
+    referenceAxesMeters: [538400, 526300, 528300],
+    fallbackColor: { file: 'tethys-color-reference.png', message: 'Compact color unavailable · showing reconstructed Tethys ice reference' },
+    colorSource: { url: 'https://science.nasa.gov/photojournal/color-maps-of-tethys-2014/', label: 'Cassini-informed visible ice reconstruction', credit: 'NASA / JPL-Caltech / SSI / USGS; reconstructed visible color' },
+    colorDescription: 'Cassini monochrome geography with restrained PIA18439-informed visible ice color, not calibrated global RGB. Terrain restores the NAIF triaxial figure and IAU/USGS named features (Odysseus, Ithaca Chasma) without a public global numeric DEM. Fine ice detail is generated.',
+    terrainDescription: 'NAIF triaxial figure & IAU/USGS nomenclature-constrained terrain · no public global DEM',
+  },
+  dione: {
+    id: 'dione', generatedDetail: true, originalColorWidth: 4096,
+    detail: DIONE_DETAIL_PROFILE, cubeColorSampling: true,
+    referenceAxesMeters: [563400, 559600, 561300],
+    fallbackColor: { file: 'dione-color-reference.png', message: 'Compact color unavailable · showing reconstructed Dione reference' },
+    colorSource: { url: 'https://science.nasa.gov/photojournal/color-maps-of-dione-2014/', label: 'Cassini-informed visible ice reconstruction', credit: 'NASA / JPL-Caltech / SSI / USGS; reconstructed visible color' },
+    colorDescription: 'Cassini/Voyager monochrome geography with restrained PIA18434-informed visible reflectance, not calibrated global RGB. Terrain restores the NAIF triaxial figure and IAU/USGS named chasmata, fossae and craters without a public global numeric DEM. Fine ice detail is generated.',
+    terrainDescription: 'NAIF triaxial figure & IAU/USGS nomenclature-constrained terrain · no public global DEM',
+  },
+  rhea: {
+    id: 'rhea', generatedDetail: true, originalColorWidth: 4096,
+    detail: RHEA_DETAIL_PROFILE, cubeColorSampling: true,
+    referenceAxesMeters: [765000, 762400, 763100],
+    fallbackColor: { file: 'rhea-color-reference.png', message: 'Compact color unavailable · showing reconstructed Rhea reference' },
+    colorSource: { url: 'https://science.nasa.gov/photojournal/color-maps-of-rhea-2014/', label: 'Cassini-informed visible ice reconstruction', credit: 'NASA / JPL-Caltech / SSI / USGS; reconstructed visible color' },
+    colorDescription: 'Cassini/Voyager monochrome geography with restrained PIA18438-informed visible reflectance, not calibrated global RGB. Terrain restores the NAIF triaxial figure and IAU/USGS named craters, basins and chasmata without a public global numeric DEM. Fine ice detail is generated.',
+    terrainDescription: 'NAIF triaxial figure & IAU/USGS nomenclature-constrained terrain · no public global DEM',
+  },
+  iapetus: {
+    id: 'iapetus', generatedDetail: true, originalColorWidth: 4096,
+    detail: IAPETUS_DETAIL_PROFILE, cubeColorSampling: true,
+    referenceAxesMeters: [745700, 712100, 745700],
+    fallbackColor: { file: 'iapetus-color-reference.png', message: 'Compact color unavailable · showing reconstructed Iapetus reference' },
+    colorSource: { url: 'https://science.nasa.gov/photojournal/color-maps-of-iapetus-2014/', label: 'Cassini-informed two-tone reflectance reconstruction', credit: 'NASA / JPL-Caltech / SSI / USGS; reconstructed visible color' },
+    colorDescription: 'Cassini/Voyager monochrome detail combined with PIA18436 global albedo dichotomy (dark carbonaceous Cassini Regio vs. bright icy Roncevaux/Saragossa Terra), not calibrated global RGB. Gentle visibility lift keeps dark-side landforms legible. Terrain restores the NAIF oblate figure, equatorial ridge and named basins without a public global numeric DEM.',
+    terrainDescription: 'NAIF oblate figure, equatorial ridge & IAU/USGS nomenclature-constrained terrain · no public global DEM',
   },
   moon: {
     id: 'moon', generatedDetail: true, originalColorWidth: 8192, detail: MOON_DETAIL_PROFILE, cubeColorSampling: false,

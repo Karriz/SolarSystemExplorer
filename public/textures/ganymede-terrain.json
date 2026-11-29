@@ -6,11 +6,11 @@
   "width": 16384,
   "height": 8192,
   "minHeightMeters": -1856.9656982421875,
-  "maxHeightMeters": 941.1378173828125,
+  "maxHeightMeters": 934.5665893554688,
   "measuredElevationFraction": 0.0,
   "geologicFeatureConstrainedFraction": 0.18846966422627828,
   "coverageMeaning": "USGS SIM 3237 mapped feature constraint density (craters, grooves, furrows, Gilgamesh, palimpsests); 0% measured global stereo DEM",
-  "preparedSha256": "f54dfc4a94b5018cf4e2b6992500fc04628df3ab2e5e3f8517f659f2d7af8f2a",
+  "preparedSha256": "e93d88dd7dd26b5c1b05c017a379c0f00145d7a97720bbf301eb8ff3050c6aa4",
   "gapFill": "Seed 503 global reconstruction constrained by USGS SIM 3237 geologic units, 869 mapped craters, 2283 groove traces, 909 furrow traces, 119 domes, 33 depressions, 54 palimpsests, and Gilgamesh basin; calibrated to Schenk icy-moon morphometry",
   "seed": 503,
   "sourceFiles": [

@@ -16,5 +16,15 @@
 @media(max-width:760px){.info-card{max-height:calc(100dvh - 278px)}.terrain-options{flex-wrap:wrap}}
 
 .pilot-places{flex-wrap:wrap}.pilot-places button{font-size:10px;padding:5px 7px}
+.body-row-wrap{display:flex;align-items:center}
+.body-row-wrap .body-row{flex:1;min-width:0}
+.moon-toggle{flex:none;height:28px;padding:0 7px;margin-right:4px;border:0;border-radius:4px;background:transparent;color:#6e92a3;display:flex;align-items:center;gap:3px;font-size:9px;font-weight:700}
+.moon-toggle:hover{color:#d8edf2;background:rgba(157,204,222,.1)}
+.nav-category{margin-top:14px;padding-top:10px;border-top:1px solid rgba(174,207,220,.1)}
+.nav-category-toggle{width:100%;border:0;background:transparent;color:#84a9ba;padding:4px 10px 8px;display:flex;align-items:center;justify-content:space-between;font-size:9px;font-weight:700;letter-spacing:.16em}
+.nav-category-toggle:hover{color:#d5ecf2}
+.nav-category-toggle span:last-child{display:flex;align-items:center;gap:4px;color:#5f8192}
+.view-controls button.orbit-chip{font-size:10px;padding:0 10px}
+@media(max-width:760px){.view-controls button.orbit-chip{display:none}}
 
 @media(max-height:600px){.app{min-height:0}}

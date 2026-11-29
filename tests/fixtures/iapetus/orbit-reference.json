@@ -1,0 +1,65 @@
+{
+  "source": "JPL Horizons, target 608, center 500@699, geometric J2000 FRAME vectors, KM-S, retrieved 2026-11-29",
+  "url": "https://ssd.jpl.nasa.gov/api/horizons.api",
+  "timeConvention": "Reference states use TDB; tests use the same Julian number as approximate UTC, consistent with the visual model.",
+  "j2000EclipticElements": {
+    "e": 0.02786249162022612,
+    "qKm": 3463304.575975951,
+    "iDeg": 17.23820439459392,
+    "omegaNodeDeg": 139.6917551276544,
+    "argPeriDeg": 229.658395405145,
+    "meanMotionDegPerDay": 4.534098092899998,
+    "meanAnomalyDeg": 208.0175928163262,
+    "aKm": 3562566.556811612,
+    "periodDays": 79.39837044190301
+  },
+  "j2000BodyEquatorElements": {
+    "e": 0.02786209669965104,
+    "qKm": 3463307.47988043,
+    "iDeg": 15.47013983815707,
+    "omegaNodeDeg": 253.5208449414795,
+    "argPeriDeg": 348.3567982038758,
+    "meanMotionDegPerDay": 4.534095153185003,
+    "meanAnomalyDeg": 208.0180051807282,
+    "aKm": 3562568.096689484,
+    "periodDays": 79.39842192043892
+  },
+  "samples": [
+    {
+      "date": "1900-01-01T12:00:00+00:00",
+      "julianDateTDB": 2415021.0,
+      "positionJ2000EquatorialKm": [
+        734928.281165283,
+        3440222.734022614,
+        378991.8045021618
+      ]
+    },
+    {
+      "date": "2000-01-01T12:00:00+00:00",
+      "julianDateTDB": 2451545.0,
+      "positionJ2000EquatorialKm": [
+        -2853773.238772294,
+        -2271215.095394639,
+        160569.2776601267
+      ]
+    },
+    {
+      "date": "2026-11-15T12:00:00+00:00",
+      "julianDateTDB": 2461360.0,
+      "positionJ2000EquatorialKm": [
+        -1855461.973055287,
+        2936882.457030878,
+        913337.878550879
+      ]
+    },
+    {
+      "date": "2049-12-31T12:00:00+00:00",
+      "julianDateTDB": 2469807.0,
+      "positionJ2000EquatorialKm": [
+        1040028.269453334,
+        -3291199.021188085,
+        -840569.0028441282
+      ]
+    }
+  ]
+}

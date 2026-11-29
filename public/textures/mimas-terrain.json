@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "body": "mimas",
+  "referenceRadiusMeters": 198200,
+  "referenceEllipsoidMeters": [
+    207800.0,
+    196700.0,
+    190600.0
+  ],
+  "referenceFigure": "NAIF pck00011.tpc BODY601_RADII triaxial ellipsoid (207.8 x 196.7 x 190.6 km)",
+  "width": 8192,
+  "height": 4096,
+  "scaleMeters": 1,
+  "minHeightMeters": -10528.3642578125,
+  "maxHeightMeters": 10056.5595703125,
+  "measuredElevationFraction": 0.0,
+  "namedFeatureConstrainedFraction": 0.3359493635658432,
+  "coverageMeaning": "IAU/USGS named feature constraint footprints (35 craters, 7 tectonic/montes features); 0% unrestricted global stereo DEM",
+  "preparedSha256": "79c50341c5ceea39a1c44ec7eeec1a29a05475c250d7c666fb21e30c00a96e45",
+  "seed": 60101,
+  "sourceFiles": {
+    "mosaic.zip": {
+      "url": "https://asc-pds-services.s3.us-west-2.amazonaws.com/mosaic/Mimas/Cassini_DLR_Mimas.zip",
+      "bytes": 39663174,
+      "sha256": "4d339571ad645b2b7b43b732633574e8dc8fae7ebbed833aa4f90b10588e20f0"
+    },
+    "color.jpg": {
+      "url": "https://assets.science.nasa.gov/content/dam/science/psd/photojournal/pia/pia18/pia18437/PIA18437.jpg",
+      "bytes": 1848860,
+      "sha256": "303d5653875d507e8859a26d0afdedd0173c7d4e691f27c3266ca63d1aa4f97f"
+    },
+    "nomenclature.zip": {
+      "url": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/MIMAS_nomenclature_center_pts.zip",
+      "bytes": 147178,
+      "sha256": "e8c8a92bb3f1f6c1062cd0baab905be0e0a05b87701daa11a3246d71a7562c02"
+    },
+    "nomenclature-geoms.zip": {
+      "url": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/MIMAS_nomenclature_geometries_internal.zip",
+      "bytes": 186268,
+      "sha256": "33545aa53647292794e3fa8262bb83d2a97dbc15d7a750b34d531f7b06f34527"
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "body": "mimas",
+  "width": 4096,
+  "height": 2048,
+  "source": "USGS Cassini global monochrome mosaic with restrained visible-reflectance reconstruction informed by NASA High-albedo frosty water-ice surface with subtle bluish leading-hemisphere lens and faint reddish trailing tint informed by PIA18437",
+  "colorReference": "NASA/JPL-Caltech/SSI/LPI PIA18437 (UV/green/IR enhanced global map; used only for restrained hemispheric albedo envelope and subtle chroma, never raw UV/IR RGB)",
+  "longitude": "east-positive-minus180-to180",
+  "monoPercentiles": [
+    56.0,
+    111.0,
+    177.0,
+    205.0
+  ],
+  "linearLuminanceRange": [
+    0.4229436218738556,
+    0.8698982000350952
+  ],
+  "limitations": "Reconstructed visible appearance, not calibrated global visible RGB. PIA18437 includes UV/IR bands. Monochrome mosaic shading is compressed, not fully removed. No height inferred from brightness.",
+  "deliveredSha256": "4d312d5792759a23fad3cf72d9fdc380758a8df25d1a38f2449acb239532b844",
+  "bytes": 5153374
+}

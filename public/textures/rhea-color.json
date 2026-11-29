@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "body": "rhea",
+  "width": 4096,
+  "height": 2048,
+  "source": "USGS Cassini global monochrome mosaic with restrained visible-reflectance reconstruction informed by NASA Heavily cratered bright icy leading hemisphere with fresh white Inktomi rays and darker mottled trailing plains cut by chasmata informed by PIA18438",
+  "colorReference": "NASA/JPL-Caltech/SSI/LPI PIA18438 (UV/green/IR enhanced global map; used only for restrained hemispheric albedo envelope and subtle chroma, never raw UV/IR RGB)",
+  "longitude": "east-positive-minus180-to180",
+  "monoPercentiles": [
+    74.0,
+    109.0,
+    147.0,
+    175.0
+  ],
+  "linearLuminanceRange": [
+    0.235848531126976,
+    0.8909835815429688
+  ],
+  "limitations": "Reconstructed visible appearance, not calibrated global visible RGB. PIA18438 includes UV/IR bands. Monochrome mosaic shading is compressed, not fully removed. No height inferred from brightness.",
+  "deliveredSha256": "0c378b74ff869f8055d1c9f15690a0fcd24eaa2441e22922983b7fc5788cab9f",
+  "bytes": 4908150
+}

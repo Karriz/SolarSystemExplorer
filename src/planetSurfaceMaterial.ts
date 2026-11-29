@@ -19,11 +19,18 @@ export type SurfaceDetailProfile = {
   albedoStrength: number
   /** Patch-local physical coordinates avoid float loss on Earth-sized bodies. */
   localDetailCoordinates?: boolean
+  /** Optional documented visibility lift (0..1) for ultra-dark low-albedo worlds. */
+  visibilityLift?: number
 }
 export const MOON_DETAIL_PROFILE: SurfaceDetailProfile = { radiusMeters: 1737400, detailRepeatMeters: 64, mediumRepeatMeters: 256, albedoStrength: 0.24 }
 export const MARS_DETAIL_PROFILE: SurfaceDetailProfile = { radiusMeters: 3389500, detailRepeatMeters: 128, mediumRepeatMeters: 512, albedoStrength: 0.3 }
+export const MIMAS_DETAIL_PROFILE: SurfaceDetailProfile = { radiusMeters: 198200, detailRepeatMeters: 64, mediumRepeatMeters: 256, albedoStrength: 0.08 }
 export const ENCELADUS_DETAIL_PROFILE: SurfaceDetailProfile = { radiusMeters: 252100, detailRepeatMeters: 64, mediumRepeatMeters: 256, albedoStrength: 0.06 }
+export const TETHYS_DETAIL_PROFILE: SurfaceDetailProfile = { radiusMeters: 531100, detailRepeatMeters: 64, mediumRepeatMeters: 256, albedoStrength: 0.08 }
+export const DIONE_DETAIL_PROFILE: SurfaceDetailProfile = { radiusMeters: 561400, detailRepeatMeters: 64, mediumRepeatMeters: 256, albedoStrength: 0.11 }
+export const RHEA_DETAIL_PROFILE: SurfaceDetailProfile = { radiusMeters: 763800, detailRepeatMeters: 64, mediumRepeatMeters: 256, albedoStrength: 0.12 }
 export const TITAN_DETAIL_PROFILE: SurfaceDetailProfile = { radiusMeters: 2575000, detailRepeatMeters: 64, mediumRepeatMeters: 256, albedoStrength: 0.14 }
+export const IAPETUS_DETAIL_PROFILE: SurfaceDetailProfile = { radiusMeters: 734500, detailRepeatMeters: 64, mediumRepeatMeters: 256, albedoStrength: 0.15, visibilityLift: 0.24 }
 export const EUROPA_DETAIL_PROFILE: SurfaceDetailProfile = { radiusMeters: 1560800, detailRepeatMeters: 64, mediumRepeatMeters: 256, albedoStrength: 0.09 }
 export const GANYMEDE_DETAIL_PROFILE: SurfaceDetailProfile = { radiusMeters: 2631200, detailRepeatMeters: 64, mediumRepeatMeters: 256, albedoStrength: 0.14 }
 export const CALLISTO_DETAIL_PROFILE: SurfaceDetailProfile = { radiusMeters: 2410300, detailRepeatMeters: 64, mediumRepeatMeters: 256, albedoStrength: 0.16 }
@@ -126,20 +133,24 @@ export function configurePlanetSurfaceMaterial(material: THREE.Material, state: 
       const phase = (repeat: number) => new THREE.Vector3(...origin.toArray().map(value => THREE.MathUtils.euclideanModulo(value * metersPerUnit / repeat, 1)))
       shader.uniforms.planetFineOrigin = { value: phase(profile.detailRepeatMeters) }
       shader.uniforms.planetMediumOrigin = { value: phase(profile.mediumRepeatMeters) }
-      shader.vertexShader = 'varying vec3 vPlanetFineCoords; varying vec3 vPlanetMediumCoords; uniform vec3 planetFineOrigin; uniform vec3 planetMediumOrigin;\n' + shader.vertexShader
+      shader.uniforms.planetFineRate = { value: metersPerUnit / profile.detailRepeatMeters }
+      shader.uniforms.planetMediumRate = { value: metersPerUnit / profile.mediumRepeatMeters }
+      shader.vertexShader = 'varying vec3 vPlanetFineCoords; varying vec3 vPlanetMediumCoords; uniform vec3 planetFineOrigin; uniform vec3 planetMediumOrigin; uniform float planetFineRate; uniform float planetMediumRate;\n' + shader.vertexShader
       shader.fragmentShader = 'varying vec3 vPlanetFineCoords; varying vec3 vPlanetMediumCoords;\n' + shader.fragmentShader
     }
     const shaded = shader.fragmentShader.includes('#include <normal_fragment_maps>')
     if (shaded) Object.assign(shader.uniforms, { moonDetailMap: state.detailMap, moonDetailReady: state.detailMapReady,
       moonMediumMap: state.mediumDetailMap, moonMediumReady: state.mediumDetailReady, moonColorSharpen: state.colorSharpen,
+      moonFineScale: { value: fineScale }, moonMediumScale: { value: mediumScale },
+      moonAlbedoStrength: { value: profile.albedoStrength }, moonVisibilityLift: { value: profile.visibilityLift ?? 0 },
       moonVectorMap: state.vectorColorMap, moonVectorBounds: state.vectorColorBounds, moonVectorReady: state.vectorColorReady,
       moonVectorSoftMap: state.vectorColorSoftMap, moonVectorSoftReady: state.vectorColorSoftReady })
     if (clip) Object.assign(shader.uniforms, { surfaceClips: state.clips, surfaceClipCount: state.clipCount })
     shader.vertexShader = `varying float vMoonFade; varying float vMoonMediumFade; varying vec3 vMoonDir; uniform vec3 moonCamera; uniform vec3 moonOrigin; uniform float moonMetersPerUnit; uniform float moonDetail;
       ${shader.vertexShader}`
     shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
-      ${profile.localDetailCoordinates ? `vPlanetFineCoords = position * ${glslFloat(metersPerUnit / profile.detailRepeatMeters)} + planetFineOrigin;
-      vPlanetMediumCoords = position * ${glslFloat(metersPerUnit / profile.mediumRepeatMeters)} + planetMediumOrigin;` : ''}
+      ${profile.localDetailCoordinates ? `vPlanetFineCoords = position * planetFineRate + planetFineOrigin;
+      vPlanetMediumCoords = position * planetMediumRate + planetMediumOrigin;` : ''}
       vec3 moonPlaced = position + moonOrigin;
       float moonMeters = distance(moonPlaced, moonCamera) * moonMetersPerUnit;
       vMoonFade = 0.0;
@@ -167,6 +178,8 @@ export function configurePlanetSurfaceMaterial(material: THREE.Material, state: 
         uniform sampler2D moonDetailMap; uniform float moonDetailReady;
         uniform sampler2D moonMediumMap; uniform float moonMediumReady;
         uniform float moonColorSharpen;
+        uniform float moonFineScale; uniform float moonMediumScale;
+        uniform float moonAlbedoStrength; uniform float moonVisibilityLift;
         #ifndef OBJECTSPACE_NORMALMAP
         uniform mat3 normalMatrix;
         #endif
@@ -195,10 +208,10 @@ export function configurePlanetSurfaceMaterial(material: THREE.Material, state: 
           float moonTint = 0.0;
           if (moonFineOn) {
             vec3 fineSlope;
-            vec2 fineMaterial = moonSurfaceSample(moonDetailMap, ${profile.localDetailCoordinates ? 'vPlanetFineCoords' : `moonDirection * (${glslFloat(fineScale)})`}, moonWeights, fineSlope);
+            vec2 fineMaterial = moonSurfaceSample(moonDetailMap, ${profile.localDetailCoordinates ? 'vPlanetFineCoords' : 'moonDirection * moonFineScale'}, moonWeights, fineSlope);
             moonSlope += fineSlope * (0.4 * vMoonFade);
             roughnessFactor = mix(roughnessFactor, fineMaterial.x, vMoonFade);
-            moonTint += (fineMaterial.y * 2.0 - 1.0) * (${glslFloat(profile.albedoStrength * 0.6)} * vMoonFade);
+            moonTint += (fineMaterial.y * 2.0 - 1.0) * (moonAlbedoStrength * 0.6 * vMoonFade);
           }
           if (moonMediumOn) {
             vec3 mediumSlope;
@@ -207,20 +220,26 @@ export function configurePlanetSurfaceMaterial(material: THREE.Material, state: 
             // without additional texture fetches or per-pixel noise.
             vec3 mediumWeights = abs(moonDirection);
             mediumWeights /= mediumWeights.x + mediumWeights.y + mediumWeights.z;
-            vec2 mediumMaterial = moonSurfaceSample(moonMediumMap, ${profile.localDetailCoordinates ? 'vPlanetMediumCoords' : `moonDirection * (${glslFloat(mediumScale)})`}, mediumWeights, mediumSlope);
+            vec2 mediumMaterial = moonSurfaceSample(moonMediumMap, ${profile.localDetailCoordinates ? 'vPlanetMediumCoords' : 'moonDirection * moonMediumScale'}, mediumWeights, mediumSlope);
             moonSlope += mediumSlope * (0.45 * vMoonMediumFade);
             roughnessFactor = mix(roughnessFactor, mediumMaterial.x, 0.65 * vMoonMediumFade);
-            moonTint += (mediumMaterial.y * 2.0 - 1.0) * (${glslFloat(profile.albedoStrength)} * vMoonMediumFade);
+            moonTint += (mediumMaterial.y * 2.0 - 1.0) * (moonAlbedoStrength * vMoonMediumFade);
           }
           moonSlope -= moonDirection * dot(moonSlope, moonDirection);
           // The scene uses uniform AU scaling. Remove that scale from the
           // normal transform so strength is identical on globe and tile meshes.
           normal = normalize(normal + normalMatrix * moonSlope / length(normalMatrix[0]));
           diffuseColor.rgb *= 1.0 + moonTint;
+        }
+        if (moonVisibilityLift > 0.0001) {
+          // Documented gentle reflectance lift for ultra-dark bodies (p_V < 0.08)
+          // while preserving relative dark-to-bright albedo ordering.
+          vec3 lifted = pow(max(diffuseColor.rgb, vec3(0.0)), vec3(0.76)) * 1.15;
+          diffuseColor.rgb = mix(diffuseColor.rgb, lifted, clamp(moonVisibilityLift, 0.0, 1.0));
         }`)
     }
   }
-  material.customProgramCacheKey = () => `${previousKey}/planet-packed-detail-v8/${profile.radiusMeters}/${profile.detailRepeatMeters}/${profile.mediumRepeatMeters}/${profile.albedoStrength}/${profile.localDetailCoordinates ? 'local/' : ''}${clip ? 'clip' : 'open'}`
+  material.customProgramCacheKey = () => `${previousKey}/planet-packed-detail-v9/${profile.localDetailCoordinates ? 'local/' : ''}${clip ? 'clip' : 'open'}`
   configureTerrainShadowFade(material)
   return shade
 }

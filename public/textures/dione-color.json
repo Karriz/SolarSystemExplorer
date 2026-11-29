@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "body": "dione",
+  "width": 4096,
+  "height": 2048,
+  "source": "USGS Cassini global monochrome mosaic with restrained visible-reflectance reconstruction informed by NASA Bright icy leading hemisphere transitioning to darker warm-taupe trailing plains cut by bright tectonic ice chasmata informed by PIA18434",
+  "colorReference": "NASA/JPL-Caltech/SSI/LPI PIA18434 (UV/green/IR enhanced global map; used only for restrained hemispheric albedo envelope and subtle chroma, never raw UV/IR RGB)",
+  "longitude": "east-positive-minus180-to180",
+  "monoPercentiles": [
+    62.0,
+    126.0,
+    195.0,
+    227.0
+  ],
+  "linearLuminanceRange": [
+    0.21047401428222656,
+    0.8543335199356079
+  ],
+  "limitations": "Reconstructed visible appearance, not calibrated global visible RGB. PIA18434 includes UV/IR bands. Monochrome mosaic shading is compressed, not fully removed. No height inferred from brightness.",
+  "deliveredSha256": "0320791476145941c5b99e49f793c3c1d2ae137e76b354d0c2f5d78ec4ad1713",
+  "bytes": 6212610
+}

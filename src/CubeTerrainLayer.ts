@@ -11,7 +11,7 @@ import { PlanetHeightSource,heightAddress,heightKey } from './PlanetHeightSource
 import { captureTerrainEdge,type TerrainEdge } from './terrainEdges.ts'
 import { firstTerrainSurfaceHit,sphereSurfaceSampler,type TerrainSurfaceSampler } from './terrainSurface.ts'
 import { configurePlanetSurfaceMaterial,configurePlanetTerrainDepth,type PlanetShade } from './planetSurfaceMaterial.ts'
-import { planetRenderProfiles, type SolidSurfaceProfile } from './planetRenderProfiles.ts'
+import { planetRenderProfiles, type SolidSurfaceBody, type SolidSurfaceProfile } from './planetRenderProfiles.ts'
 import type { SurfaceState } from './surfaceMaterial.ts'
 import type { TerrainStatus } from './GlobeTerrainLayer.ts'
 import type { TileAddress } from './surfaceTiles.ts'
@@ -49,8 +49,11 @@ export class CubeTerrainLayer {
   private stitched=''
   private reported=''
   private material:THREE.MeshStandardMaterial
+  private materialsByZ=new Map<number,THREE.MeshStandardMaterial>()
+  private sharedDepthMaterial?:THREE.MeshDepthMaterial
   private base:THREE.MeshStandardMaterial
   private shade?:PlanetShade
+  private readonly shadeCamera={value:new THREE.Vector3()}
   private fallback:TerrainSurfaceSampler
   private body:THREE.Mesh
   private onStatus:(status:TerrainStatus)=>void
@@ -58,31 +61,63 @@ export class CubeTerrainLayer {
   private radiusMeters:number
   private bodyId:TerrainBody
   private readonly profile:SolidSurfaceProfile
-  constructor(body:THREE.Mesh,onStatus:(status:TerrainStatus)=>void,baseUrl:string,surface?:SurfaceState,hillshade?:HillshadeState,bodyId:TerrainBody='moon',hillshadeTexture?:GlobalHillshadeLayer,profile:SolidSurfaceProfile=planetRenderProfiles[bodyId],atmosphere?:{state:AtmosphericLighting;profile:AtmosphereProfile},liquid?:LiquidMaterialState,planetaryLighting?:PlanetaryLightingState){
+  private readonly hillshade?:HillshadeState
+  private readonly hillshadeTexture?:GlobalHillshadeLayer
+  private readonly atmosphere?:{state:AtmosphericLighting;profile:AtmosphereProfile}
+  private readonly liquid?:LiquidMaterialState
+  private readonly planetaryLighting?:PlanetaryLightingState
+  constructor(body:THREE.Mesh,onStatus:(status:TerrainStatus)=>void,baseUrl:string,surface?:SurfaceState,hillshade?:HillshadeState,bodyId:TerrainBody='moon',hillshadeTexture?:GlobalHillshadeLayer,profile:SolidSurfaceProfile=planetRenderProfiles[bodyId as SolidSurfaceBody],atmosphere?:{state:AtmosphericLighting;profile:AtmosphereProfile},liquid?:LiquidMaterialState,planetaryLighting?:PlanetaryLightingState){
     this.body=body;this.onStatus=onStatus;this.surface=surface;this.bodyId=bodyId;this.profile=profile
+    this.hillshade=hillshade;this.hillshadeTexture=hillshadeTexture;this.atmosphere=atmosphere;this.liquid=liquid;this.planetaryLighting=planetaryLighting
     this.radiusMeters=bodyInfo[bodyId].radiusKm*1000
     this.base=body.material as THREE.MeshStandardMaterial
-    this.material=this.base.clone()
-    const noDataColor=(profile.noDataColor??[.22,.22,.22]).join(',')
-    this.material.onBeforeCompile=shader=>{
-      shader.vertexShader='attribute float terrainCoverage; varying float vTerrainCoverage;\n'+shader.vertexShader
-      shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvTerrainCoverage=terrainCoverage;')
-      shader.fragmentShader='varying float vTerrainCoverage;\n'+shader.fragmentShader
-      shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>\ndiffuseColor.rgb=mix(vec3(${noDataColor}),diffuseColor.rgb,step(0.999,vTerrainCoverage));`)
-    }
-    this.material.customProgramCacheKey=()=> `cube-terrain-coverage-v2/${noDataColor}`
-    const detailProfile=this.profile.detail
-    if(surface)this.shade=configurePlanetSurfaceMaterial(this.material,surface,this.radiusMeters,true,undefined,undefined,detailProfile)
-    if(this.profile.cubeColorSampling)configureCubeColorMaterial(this.material)
-    if(hillshade)configureTerrainHillshade(this.material,hillshade,hillshadeTexture,{cubeMesh:true,radiusMeters:this.radiusMeters})
-    if(liquid&&this.profile.liquid)configureLiquidSurfaceMaterial(this.material,liquid,this.profile.liquid)
-    if(atmosphere)configureAtmosphericLighting(this.material,atmosphere.state,false,atmosphere.profile)
-    if(planetaryLighting)configurePlanetaryLighting(this.material,planetaryLighting,bodyId)
+    this.material=this.createLevelMaterial(0)
+    this.materialsByZ.set(0,this.material)
     this.group.name=`${bodyId}-cube-terrain`;this.group.scale.setScalar((body.geometry as THREE.SphereGeometry).parameters.radius)
     body.add(this.group)
     this.fallback=sphereSurfaceSampler(body.geometry as THREE.SphereGeometry)
-    this.source=new PlanetHeightSource(baseUrl,()=>this.report(),undefined,bodyId)
+    this.source=new PlanetHeightSource(baseUrl,()=>this.report(),undefined,bodyId,true)
     this.setActive(false)
+  }
+  private createLevelMaterial(z:number){
+    // Never clone this.base directly: this.base.visible is false once cube
+    // terrain activates, which would make every lazily created z>=1 level invisible.
+    const mat=new THREE.MeshStandardMaterial({
+      map:this.base.map,
+      emissive:this.base.emissive.clone(),
+      emissiveMap:this.base.emissiveMap,
+      emissiveIntensity:this.base.emissiveIntensity,
+      roughness:this.base.roughness,
+      metalness:this.base.metalness,
+      visible:true,
+    })
+    const noData=this.profile.noDataColor??[.22,.22,.22]
+    const noDataUniform={value:new THREE.Vector3(noData[0],noData[1],noData[2])}
+    mat.onBeforeCompile=shader=>{
+      shader.uniforms.uTerrainNoDataColor=noDataUniform
+      shader.vertexShader='attribute float terrainCoverage; varying float vTerrainCoverage;\n'+shader.vertexShader
+      shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvTerrainCoverage=terrainCoverage;')
+      shader.fragmentShader='varying float vTerrainCoverage; uniform vec3 uTerrainNoDataColor;\n'+shader.fragmentShader
+      shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>\ndiffuseColor.rgb=mix(uTerrainNoDataColor,diffuseColor.rgb,step(0.999,vTerrainCoverage));`)
+    }
+    mat.customProgramCacheKey=()=> 'cube-terrain-coverage-v3'
+    const detailProfile=this.profile.detail
+    if(this.surface){
+      const shade=configurePlanetSurfaceMaterial(mat,this.surface,this.radiusMeters,true,undefined,this.shadeCamera,detailProfile)
+      this.shade??=shade
+    }
+    if(this.profile.cubeColorSampling)configureCubeColorMaterial(mat)
+    const meshSpacingMeters=(Math.PI/2*this.radiusMeters/2**z)/(SIZE-1)
+    if(this.hillshade)configureTerrainHillshade(mat,this.hillshade,this.hillshadeTexture,{cubeMesh:true,radiusMeters:this.radiusMeters,meshSpacingMeters})
+    if(this.liquid&&this.profile.liquid)configureLiquidSurfaceMaterial(mat,this.liquid,this.profile.liquid)
+    if(this.atmosphere)configureAtmosphericLighting(mat,this.atmosphere.state,false,this.atmosphere.profile)
+    if(this.planetaryLighting)configurePlanetaryLighting(mat,this.planetaryLighting,this.bodyId)
+    return mat
+  }
+  private materialForLevel(z:number){
+    let mat=this.materialsByZ.get(z)
+    if(!mat){mat=this.createLevelMaterial(z);this.materialsByZ.set(z,mat)}
+    return mat
   }
   private get referenceRadiusRatio(){return (this.source.manifest?.referenceRadiusMeters??this.radiusMeters)/this.radiusMeters}
   private setActive(active:boolean){this.active=active;this.group.visible=active;this.base.visible=!active}
@@ -140,17 +175,29 @@ export class CubeTerrainLayer {
       normal.crossVectors(pa.sub(ma),pb.sub(mb)).normalize()
       return {height:height+(this.source.manifest!.referenceRadiusMeters-this.radiusMeters)/this.exaggeration,normal}
     },this.radiusMeters,this.exaggeration,true,node.directions)
-    const material=this.material.clone();material.onBeforeCompile=this.material.onBeforeCompile;material.customProgramCacheKey=this.material.customProgramCacheKey
+    const material=this.materialForLevel(node.address.z)
     const mesh=new THREE.Mesh(geometry,material);mesh.name=`${this.bodyId}-cube/${node.key}`;mesh.frustumCulled=false;mesh.visible=false;mesh.receiveShadow=true
-    if(this.surface){
-      const depth=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking})
-      configurePlanetTerrainDepth(depth,this.surface,this.radiusMeters,true,undefined,undefined,this.profile.detail);mesh.customDepthMaterial=depth
+    if(this.surface&&this.bodyId==='moon'){
+      if(!this.sharedDepthMaterial){
+        const depth=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking})
+        configurePlanetTerrainDepth(depth,this.surface,this.radiusMeters,true,undefined,this.shadeCamera,this.profile.detail)
+        this.sharedDepthMaterial=depth
+      }
+      mesh.customDepthMaterial=this.sharedDepthMaterial
     }
     node.mesh=mesh;node.edge=captureTerrainEdge(geometry,SIZE);this.group.add(mesh)
   }
   update(camera:THREE.PerspectiveCamera,viewportHeight:number,now:number,selected:boolean){
     if(this.disposed)return
-    this.material.map=this.base.map;this.material.emissiveMap=this.base.emissiveMap;this.material.emissive.copy(this.base.emissive);this.material.emissiveIntensity=this.base.emissiveIntensity
+    for(const m of this.materialsByZ.values()){
+      if(m.map!==this.base.map||m.emissiveMap!==this.base.emissiveMap){
+        const hadMap=!!m.map,hadEmissive=!!m.emissiveMap
+        m.map=this.base.map;m.emissiveMap=this.base.emissiveMap
+        if(hadMap!==!!this.base.map||hadEmissive!==!!this.base.emissiveMap)m.needsUpdate=true
+      }
+      m.emissive.copy(this.base.emissive);m.emissiveIntensity=this.base.emissiveIntensity
+    }
+    if(this.enabled&&selected)this.source.ensureManifest(now)
     if(!this.enabled||!selected||!this.source.manifest){
       this.setActive(false)
       if(!selected&&this.nodes.size){this.nodes.forEach(n=>this.releaseMesh(n));this.nodes.clear();this.wanted.clear();this.refined.clear();this.source.clear();this.stitched='';this.lastPlan=-Infinity}
@@ -183,9 +230,11 @@ export class CubeTerrainLayer {
       this.wanted=wanted;this.refined=refined;this.lastPlan=now
       for(const key of wanted)this.nodes.get(key)!.lastUsed=now
     }
-    let prepared=0
     const ordered=[...this.wanted].map(key=>this.nodes.get(key)!).sort((a,b)=>a.address.z-b.address.z||a.key.localeCompare(b.key))
-    for(const node of ordered)if(!node.coordinates&&prepared++<8)this.prepare(node)
+    const prepStart=performance.now();let prepared=0
+    for(const node of ordered)if(!node.coordinates){
+      this.prepare(node);if(++prepared>=3||performance.now()-prepStart>2)break
+    }
     const needed=new Map<string,TileAddress>()
     for(const node of ordered)if(!node.mesh&&node.keys)for(const [key,a]of node.keys)needed.set(key,a)
     // Dense level-9 metadata shares the allocation budget with geometry and
@@ -194,14 +243,9 @@ export class CubeTerrainLayer {
     this.source.update(needed,now,MAX_BYTES-this.geometryBytes()-sourceStats.metadataBytes-4*1048576)
     const start=performance.now();let built=0
     for(const node of ordered)if(!node.mesh&&node.keys&&this.source.ready(node.keys)){
-      this.build(node);if(++built>=4||performance.now()-start>8)break
+      this.build(node);if(++built>=2||performance.now()-start>3.5)break
     }
-    for(const node of this.nodes.values())if(node.mesh){
-      node.mesh.visible=false
-      const m=node.mesh.material
-      if(m.map!==this.base.map){m.map=this.base.map;m.emissiveMap=this.base.map;m.needsUpdate=true}
-      m.emissive.copy(this.base.emissive);m.emissiveIntensity=this.base.emissiveIntensity
-    }
+    for(const node of this.nodes.values())if(node.mesh)node.mesh.visible=false
     const show=(node:Node)=>{
       const children=this.refined.has(node.key)?cubeChildren(node.address).map(a=>this.nodes.get(cubeKey(a))!):[]
       if(children.length&&children.every(n=>n.mesh))children.forEach(show)
@@ -215,7 +259,7 @@ export class CubeTerrainLayer {
     while((this.nodes.size>MAX_NODES||this.metrics().memoryBytes>MAX_BYTES)&&unused.length){const node=unused.shift()!;this.releaseMesh(node);this.nodes.delete(node.key)}
     this.report()
   }
-  private releaseMesh(node:Node){node.mesh?.removeFromParent();node.mesh?.geometry.dispose();node.mesh?.material.dispose();node.mesh?.customDepthMaterial?.dispose();node.mesh=undefined;node.edge=undefined}
+  private releaseMesh(node:Node){node.mesh?.removeFromParent();node.mesh?.geometry.dispose();node.mesh=undefined;node.edge=undefined}
   nodeSize(_node?:Node){return SIZE}
   sampleSurface:TerrainSurfaceSampler=(lat,lon,point,normal)=>{
     if(!this.active)return this.fallback(lat,lon,point,normal)
@@ -261,5 +305,5 @@ export class CubeTerrainLayer {
       source:m?{resolution:m.sourceResolutionMeters,credit:m.credit,url:m.sourceUrl,gaps:!!m.missingPixels,approximate:!!m.referenceSurfaceApproximation,licenseUrl:m.licenseUrl}:undefined}
     const key=JSON.stringify(status);if(key!==this.reported){this.reported=key;this.onStatus(status)}
   }
-  dispose(){this.disposed=true;this.setActive(false);this.nodes.forEach(n=>this.releaseMesh(n));this.nodes.clear();this.wanted.clear();this.source.dispose();this.material.dispose();this.group.removeFromParent()}
+  dispose(){this.disposed=true;this.setActive(false);this.nodes.forEach(n=>this.releaseMesh(n));this.nodes.clear();this.wanted.clear();this.source.dispose();this.materialsByZ.forEach(m=>m.dispose());this.materialsByZ.clear();this.sharedDepthMaterial?.dispose();this.sharedDepthMaterial=undefined;this.group.removeFromParent()}
 }

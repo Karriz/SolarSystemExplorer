@@ -1,8 +1,9 @@
 import { isGiantBody, giantPlanetProfiles } from './giantPlanetProfiles'
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { ArrowLeft, ChevronDown, Clock3, Compass, Focus, Info, Layers3, Pause, Play, RotateCcw, Search, X } from 'lucide-react'
-import { ExplorerScene, type ScreenMarker } from './ExplorerScene'
+import { ArrowLeft, ChevronDown, ChevronRight, Clock3, Compass, Focus, Info, Layers3, Pause, Play, RotateCcw, Search, X } from 'lucide-react'
+import { ExplorerScene, type OrbitFilter, type ScreenMarker } from './ExplorerScene'
 import { bodyInfo, bodyOrder, positionAt, satelliteParents, parentOf, type BodyId } from './ephemeris'
+import { bodiesByCategory, bodyRegistry, moonsOf } from './bodyRegistry'
 import { atmosphereProfiles } from './atmosphereProfiles'
 import { textureSources } from './textureSources'
 import { surfaceTileSources, type TileBody } from './surfaceTiles'
@@ -42,6 +43,9 @@ export default function App() {
   const [playing, setPlaying] = useState(false)
   const [speed, setSpeed] = useState(1)
   const [showOrbits, setShowOrbits] = useState(true)
+  const [orbitFilter, setOrbitFilter] = useState<OrbitFilter>({ planets: true, moons: true, smallBodies: true })
+  const [collapsedParents, setCollapsedParents] = useState<Partial<Record<BodyId, boolean>>>({})
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
   const [query, setQuery] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
   const [infoOpen, setInfoOpen] = useState(true)
@@ -120,6 +124,10 @@ export default function App() {
   }, [playing, speed])
 
   function choose(id: BodyId) {
+    const parent = satelliteParents[id]
+    if (parent && collapsedParents[parent]) {
+      setCollapsedParents(prev => ({ ...prev, [parent]: false }))
+    }
     setShowIntroduction(false)
     setSelected(id)
     setInfoOpen(true)
@@ -128,6 +136,25 @@ export default function App() {
     setSidebarOpen(false)
     sceneRef.current?.focus(id)
   }
+
+  function toggleParentMoons(id: BodyId) {
+    setCollapsedParents(prev => ({ ...prev, [id]: !prev[id] }))
+  }
+
+  function toggleGroup(key: string) {
+    setCollapsedGroups(prev => ({ ...prev, [key]: !prev[key] }))
+  }
+
+  function toggleOrbitGroup(group: keyof OrbitFilter) {
+    const next = { ...orbitFilter, [group]: !orbitFilter[group] }
+    setOrbitFilter(next)
+    sceneRef.current?.setOrbitFilter(next)
+  }
+
+  const dwarfPlanets = useMemo(() => bodiesByCategory('dwarf-planet'), [])
+  const asteroids = useMemo(() => bodiesByCategory('asteroid'), [])
+  const comets = useMemo(() => bodiesByCategory('comet'), [])
+  const planetsAndSun = useMemo(() => [...bodiesByCategory('star'), ...bodiesByCategory('planet')], [])
 
   function updateDate(next: Date) {
     if (Number.isNaN(next.getTime())) return
@@ -164,11 +191,63 @@ export default function App() {
         {searchOpen && query && <div className="search-results">{results.length ? results.map(id => <button key={id} onClick={() => choose(id)}><span className="body-dot" style={{ background: bodyInfo[id].color }} />{bodyInfo[id].name}<small>{bodyInfo[id].kind}</small></button>) : <div className="no-results">No matching body</div>}</div>}
         <div className="nav-section-title">OUR SOLAR SYSTEM <span>{bodyOrder.length} OBJECTS</span></div>
         <div className="body-list">
-          {bodyOrder.map(id => <button key={id} className={`body-row ${selected === id ? 'active' : ''} ${satelliteParents[id] ? 'moon-row' : ''}`} onClick={() => choose(id)}>
-            <span className={`body-icon icon-${id}`} style={{ '--body-color': bodyInfo[id].color } as React.CSSProperties} />
-            <span>{bodyInfo[id].name}<small>{id === 'sun' ? 'STAR' : satelliteParents[id] ? `${bodyInfo[parentOf(id)].name.toUpperCase()}’S MOON` : bodyInfo[id].kind}</small></span>
-            {selected === id && <span className="row-active-mark" />}
-          </button>)}
+          {planetsAndSun.map(descriptor => {
+            const id = descriptor.id
+            const moons = moonsOf(id)
+            const collapsed = !!collapsedParents[id]
+            return (
+              <div key={id} className="body-group">
+                <div className="body-row-wrap">
+                  <button className={`body-row ${selected === id ? 'active' : ''}`} onClick={() => choose(id)}>
+                    <span className={`body-icon icon-${id}`} style={{ '--body-color': descriptor.color } as React.CSSProperties} />
+                    <span>{descriptor.name}<small>{id === 'sun' ? 'STAR' : descriptor.kind}</small></span>
+                    {selected === id && <span className="row-active-mark" />}
+                  </button>
+                  {moons.length > 0 && (
+                    <button
+                      className="moon-toggle"
+                      aria-expanded={!collapsed}
+                      aria-label={`${collapsed ? 'Show' : 'Hide'} ${descriptor.name} moons (${moons.length})`}
+                      title={`${collapsed ? 'Show' : 'Hide'} ${moons.length} moon${moons.length === 1 ? '' : 's'}`}
+                      onClick={() => toggleParentMoons(id)}
+                    >
+                      <span>{moons.length}</span>
+                      {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                    </button>
+                  )}
+                </div>
+                {!collapsed && moons.map(moon => (
+                  <button key={moon.id} className={`body-row ${selected === moon.id ? 'active' : ''} moon-row`} onClick={() => choose(moon.id)}>
+                    <span className={`body-icon icon-${moon.id}`} style={{ '--body-color': moon.color } as React.CSSProperties} />
+                    <span>{moon.name}<small>{descriptor.name.toUpperCase()}’S MOON</small></span>
+                    {selected === moon.id && <span className="row-active-mark" />}
+                  </button>
+                ))}
+              </div>
+            )
+          })}
+          {[
+            { key: 'dwarf-planets', label: 'DWARF PLANETS', items: dwarfPlanets },
+            { key: 'asteroids', label: 'ASTEROIDS', items: asteroids },
+            { key: 'comets', label: 'COMETS', items: comets },
+          ].filter(group => group.items.length > 0).map(group => {
+            const collapsed = !!collapsedGroups[group.key]
+            return (
+              <div key={group.key} className="nav-category">
+                <button className="nav-category-toggle" aria-expanded={!collapsed} onClick={() => toggleGroup(group.key)}>
+                  <span>{group.label}</span>
+                  <span>{group.items.length} {collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}</span>
+                </button>
+                {!collapsed && group.items.map(item => (
+                  <button key={item.id} className={`body-row ${selected === item.id ? 'active' : ''}`} onClick={() => choose(item.id)}>
+                    <span className={`body-icon icon-${item.id}`} style={{ '--body-color': item.color } as React.CSSProperties} />
+                    <span>{item.name}<small>{item.kind}</small></span>
+                    {selected === item.id && <span className="row-active-mark" />}
+                  </button>
+                ))}
+              </div>
+            )
+          })}
         </div>
         <div className="sidebar-bottom"><span className="tiny-orbit" /> <span>Left drag to orbit <b>·</b> Right drag to turn / tilt nearby <b>·</b> Scroll to zoom</span></div>
       </aside>
@@ -185,6 +264,7 @@ export default function App() {
       <div className="view-controls">
         <button title="Solar System overview" onClick={() => { sceneRef.current?.overview(); setShowIntroduction(true); setSelected('sun'); setInfoOpen(true) }}><Compass size={18} /> <span>Overview</span></button>
         <button title="Toggle orbit paths" className={showOrbits ? 'control-on' : ''} onClick={() => { sceneRef.current?.setOrbits(!showOrbits); setShowOrbits(!showOrbits) }}><Layers3 size={18} /> <span>Orbits</span></button>
+        {showOrbits && <button title="Toggle moon orbit paths" className={`orbit-chip ${orbitFilter.moons ? 'control-on' : ''}`} onClick={() => toggleOrbitGroup('moons')}><span>Moons</span></button>}
       </div>
 
       {infoOpen && <section className="info-card">
@@ -208,6 +288,7 @@ export default function App() {
         {surfaceProfile && <>
           {surfaceColorStatus?.mode !== 'unavailable' && <div className="surface-source">Color: <a href={surfaceColorStatus?.mode === 'original' && !('fallbackColor' in surfaceProfile) ? textureSources[selected]!.page : surfaceProfile.colorSource.url} target="_blank" rel="noreferrer">{surfaceColorStatus?.mode === 'original' && !('fallbackColor' in surfaceProfile) ? textureSources[selected]!.label : surfaceProfile.colorSource.label}</a> · {surfaceColorStatus?.mode === 'original' && !('fallbackColor' in surfaceProfile) ? textureSources[selected]!.credit : surfaceProfile.colorSource.credit}</div>}
           {(!surfaceColorStatus || surfaceColorStatus.mode === 'compact' || ('fallbackColor' in surfaceProfile && surfaceColorStatus.mode === 'original')) && <div className="surface-source">{surfaceProfile.colorDescription}</div>}
+          {(bodyRegistry[selected].visibilityLift ?? 0) > 0 && <div className="surface-source">Visibility: gentle documented brightness lift applied for low-albedo surface detail.</div>}
           {surfaceColorStatus?.message && <div role="status" className="surface-source">{surfaceColorStatus.message}</div>}
         </>}
         {selected !== 'earth' && !surfaceProfile && selected in surfaceTileSources && <div className="surface-source">Detail: <a href={surfaceTileSources[selected as TileBody].page} target="_blank" rel="noreferrer">{surfaceTileSources[selected as TileBody].label}</a> · {surfaceTileSources[selected as TileBody].credit}</div>}

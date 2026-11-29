@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "body": "dione",
+  "referenceRadiusMeters": 561400,
+  "referenceEllipsoidMeters": [
+    563400.0,
+    561300.0,
+    559600.0
+  ],
+  "referenceFigure": "NAIF pck00011.tpc BODY604_RADII triaxial ellipsoid (563.4 x 561.3 x 559.6 km)",
+  "width": 8192,
+  "height": 4096,
+  "scaleMeters": 1,
+  "minHeightMeters": -4264.15625,
+  "maxHeightMeters": 2444.253173828125,
+  "measuredElevationFraction": 0.0,
+  "namedFeatureConstrainedFraction": 0.4931607656444821,
+  "coverageMeaning": "IAU/USGS named feature constraint footprints (76 craters, 22 tectonic/montes features); 0% unrestricted global stereo DEM",
+  "preparedSha256": "2c4250ee83643b22dacde47b01302f0bf24676e107746a3e32c34482fe8028d4",
+  "seed": 60401,
+  "sourceFiles": {
+    "mosaic.tif": {
+      "url": "https://asc-pds-services.s3.us-west-2.amazonaws.com/mosaic/Dione_Cassini_Voyager_mosaic_global_154m.tif",
+      "bytes": 265490551,
+      "sha256": "5c5d796c02e3c99fde5dd034e01dd1f25905699a4885843aed445ded955e08b5"
+    },
+    "color.jpg": {
+      "url": "https://assets.science.nasa.gov/content/dam/science/psd/photojournal/pia/pia18/pia18434/PIA18434.jpg",
+      "bytes": 10255303,
+      "sha256": "5e885d0e3bac1e1ee36934063d5c9cdf609dc10ad44677cba31bc9e703b674ff"
+    },
+    "nomenclature.zip": {
+      "url": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/DIONE_nomenclature_center_pts.zip",
+      "bytes": 293898,
+      "sha256": "2ae25ed0441b641f7861460ed1cb23ccf3b593e316c3586393eb65395b07fe72"
+    },
+    "nomenclature-geoms.zip": {
+      "url": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/DIONE_nomenclature_geometries_internal.zip",
+      "bytes": 340574,
+      "sha256": "f3de0a6728ea5aa94bca1262f16822cde2204bd9b3601f4fe96d4f403750cdb6"
+    }
+  }
+}

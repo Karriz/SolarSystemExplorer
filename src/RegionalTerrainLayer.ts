@@ -14,7 +14,7 @@ import { geoDirection, tileKey, type RegionalSource, type TerrainPatch } from '.
 import type { TileAddress } from './surfaceTiles.ts'
 
 type Node = { address: TileAddress; source: RegionalSource; sphere: THREE.Sphere; box?: THREE.Box3; origin: THREE.Vector3; mesh?: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
-  heights?: Float32Array; inherited?: boolean; gradients?: Float32Array; edge?: TerrainEdge; surface?: EarthMaskBinding; surfaceVersion?: string; request?: AbortController; meshBytes?: number; bytes: number; used: number; retry: number }
+  heights?: Float32Array; inherited?: boolean; gradients?: Float32Array; pendingMesh?: boolean; edge?: TerrainEdge; surface?: EarthMaskBinding; surfaceVersion?: string; request?: AbortController; meshBytes?: number; bytes: number; used: number; retry: number }
 export type RegionalMetrics = { ready: boolean; visible: number; cached: number; memoryBytes: number; transferBytes: number;
   requests: number; failed: number; inherited: number; decodeMs: number; buildMs: number; triangles: number; sources: string[]; grids: Record<string, number>; maxLevel: number; triangleBudget: number; residentMeshes: number; surface?: ReturnType<EarthSurfaceRenderer['metrics']> }
 
@@ -44,6 +44,7 @@ export class RegionalTerrainLayer {
   private fallbackSurface?: TerrainSurfaceSampler
   private fallbackSignature = () => 'sphere'
   private refined = new Set<string>()
+  private pendingBuild: Node[] = []
   private groundNode?: Node
   readonly budget = 48 * 1024 * 1024
 
@@ -143,6 +144,7 @@ export class RegionalTerrainLayer {
   private deactivate() {
     this.edgeSignature = ''
     this.refined.clear()
+    this.pendingBuild = []
     this.groundNode = undefined
     this.wanted.clear()
     this.earthSurface?.vectors.update([], this.now)
@@ -150,8 +152,58 @@ export class RegionalTerrainLayer {
     this.group.visible = false
     for (const node of this.nodes.values()) {
       node.request?.abort()
+      node.pendingMesh = false
       if (node.mesh) node.mesh.visible = false
     }
+  }
+
+  private buildMesh(node: Node) {
+    if (!node.heights || node.mesh || this.disposed) return
+    const started = performance.now()
+    const material = new THREE.MeshStandardMaterial({ map: this.base.map, roughness: 1, metalness: 0 })
+    if (this.bodyId === 'moon') configureMoonSurfaceMaterial(material, this.state, this.radiusMeters, false, node.origin, this.moonCamera)
+    else if (this.earthSurface) { node.surface = this.earthSurface.binding(); this.earthSurface.configurePatch(material, node.origin, this.moonCamera, node.surface) }
+    node.mesh = new THREE.Mesh(this.geometry(node), material)
+    node.edge = captureTerrainEdge(node.mesh.geometry, this.gridSize(node))
+    node.sphere.copy(node.mesh.geometry.boundingSphere!)
+    node.sphere.center.add(node.origin)
+    node.mesh.geometry.computeBoundingBox()
+    node.box = this.surfaceBox(node)
+    this.edgeSignature = ''
+    node.mesh.position.copy(node.origin)
+    node.mesh.name = `pilot/${this.bodyId}/${this.key(node.source, node.address)}`
+    {
+      const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
+      node.mesh.customDepthMaterial = depth
+      if (this.bodyId === 'moon') configureMoonTerrainDepth(depth, this.state, this.radiusMeters, false, node.origin, this.moonCamera)
+      else configureTerrainDepth(depth, this.state, this.radiusMeters, false, node.origin)
+    }
+    node.mesh.castShadow = false; node.mesh.receiveShadow = true; node.mesh.visible = false
+    this.group.add(node.mesh)
+    this.buildMs += performance.now() - started
+    node.meshBytes = this.geometryBytes(node)
+    const actual = node.heights.byteLength + (node.gradients?.byteLength ?? 0) + node.meshBytes
+    this.bytes += actual - node.bytes; node.bytes = actual; node.retry = 0
+  }
+
+  private drainPendingBuilds(): boolean {
+    if (!this.pendingBuild.length) return false
+    const start = performance.now()
+    let built = 0
+    while (this.pendingBuild.length) {
+      const next = this.pendingBuild[0]
+      const budgetMs = this.gridSize(next) >= 129 ? 4 : 16
+      if (built > 0 && performance.now() - start >= budgetMs) break
+      const node = this.pendingBuild.shift()!
+      node.pendingMesh = false
+      if (!node.heights || node.mesh || !this.wanted.has(this.key(node.source, node.address))) {
+        if (!node.mesh) { this.bytes -= node.bytes; node.bytes = 0; node.heights = undefined; node.gradients = undefined }
+        continue
+      }
+      this.buildMesh(node)
+      built++
+    }
+    return built > 0
   }
 
   update(camera: THREE.PerspectiveCamera, viewportHeight: number, now: number, selected: boolean) {
@@ -167,6 +219,7 @@ export class RegionalTerrainLayer {
       }
       return
     }
+    if (this.drainPendingBuilds()) this.lastUpdate = -Infinity
     if (now - this.lastUpdate < 120) return
     this.lastUpdate = now
     this.body.updateWorldMatrix(true, true)
@@ -250,18 +303,26 @@ export class RegionalTerrainLayer {
       return { address: n.address, pixels: Math.min(viewportHeight * 3,
         focal * 2 * surface.radius / Math.max(surface.radius * .5, local.distanceTo(surface.center))) }
     }), now, { lon: viewLon, lat: viewLat })
+    const rebuildStart = performance.now()
+    let rebuilt = 0, moreRebuilds = false
     for (const node of visible) {
       if (node.surface && this.earthSurface) {
         this.earthSurface.bind(node.address, node.surface)
         if (node.surfaceVersion !== this.earthSurface.geometryVersion(node.address)) {
+          if (rebuilt > 0 && performance.now() - rebuildStart > 4) {
+            moreRebuilds = true
+            continue
+          }
           node.mesh!.geometry.dispose(); node.mesh!.geometry = this.geometry(node)
           node.edge = captureTerrainEdge(node.mesh!.geometry, this.gridSize(node))
           node.box = this.surfaceBox(node)
           node.sphere.copy(node.mesh!.geometry.boundingSphere!); node.sphere.center.add(node.origin)
           this.edgeSignature = ''
+          rebuilt++
         }
       }
     }
+    if (moreRebuilds) this.lastUpdate = -Infinity
     const signature = this.fallbackSignature() + '/' + visible.map(n => this.key(n.source, n.address) + '/' + n.surfaceVersion).sort().join('|')
     if (signature !== this.edgeSignature) {
       const started = performance.now()
@@ -283,7 +344,7 @@ export class RegionalTerrainLayer {
       node.mesh.material.map = this.base.map; node.mesh.material.needsUpdate = true
     }
     this.pump()
-    for (const [key, node] of this.nodes) if (!this.wanted.has(key) && !node.request && !node.mesh) this.nodes.delete(key)
+    for (const [key, node] of this.nodes) if (!this.wanted.has(key) && !node.request && !node.mesh && !node.pendingMesh) this.nodes.delete(key)
   }
 
   private geometryBytes(node: Node) {
@@ -318,7 +379,7 @@ export class RegionalTerrainLayer {
   }
   private pump() {
     if (this.disposed || !this.enabled || !this.selected) return
-    const pending = [...this.nodes.values()].filter(n => this.wanted.has(this.key(n.source, n.address)) && !n.mesh && !n.request && n.retry <= performance.now())
+    const pending = [...this.nodes.values()].filter(n => this.wanted.has(this.key(n.source, n.address)) && !n.mesh && !n.pendingMesh && !n.request && n.retry <= performance.now())
       .sort((a, b) => a.address.z - b.address.z)
     for (const node of pending) {
       if (this.requests >= 4) break
@@ -351,37 +412,14 @@ export class RegionalTerrainLayer {
       if (patch.gradients && (patch.gradients.length !== 2 * 65 * 65 || !patch.gradients.every(Number.isFinite))) throw new Error('Invalid terrain gradients')
       node.heights = patch.heights
       node.gradients = patch.gradients
-      const started = performance.now()
-      const material = new THREE.MeshStandardMaterial({ map: this.base.map, roughness: 1, metalness: 0 })
-      if (this.bodyId === 'moon') configureMoonSurfaceMaterial(material, this.state, this.radiusMeters, false, node.origin, this.moonCamera)
-      else if (this.earthSurface) { node.surface = this.earthSurface.binding(); this.earthSurface.configurePatch(material, node.origin, this.moonCamera, node.surface) }
-      node.mesh = new THREE.Mesh(this.geometry(node), material)
-      node.edge = captureTerrainEdge(node.mesh.geometry, this.gridSize(node))
-      node.sphere.copy(node.mesh.geometry.boundingSphere!)
-      node.sphere.center.add(node.origin)
-      node.mesh.geometry.computeBoundingBox()
-      node.box = this.surfaceBox(node)
-      this.edgeSignature = ''
-      node.mesh.position.copy(node.origin)
-      node.mesh.name = `pilot/${this.bodyId}/${this.key(node.source, node.address)}`
-      {
-        const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
-        node.mesh.customDepthMaterial = depth
-        if (this.bodyId === 'moon') configureMoonTerrainDepth(depth, this.state, this.radiusMeters, false, node.origin, this.moonCamera)
-        else configureTerrainDepth(depth, this.state, this.radiusMeters, false, node.origin)
-      }
-      node.mesh.castShadow = false; node.mesh.receiveShadow = true; node.mesh.visible = false
-      this.group.add(node.mesh)
-      this.buildMs += performance.now() - started
-      node.meshBytes = this.geometryBytes(node)
-      const actual = patch.heights.byteLength + (patch.gradients?.byteLength ?? 0) + node.meshBytes
-      this.bytes += actual - node.bytes; node.bytes = actual; node.retry = 0
+      node.pendingMesh = true
+      this.pendingBuild.push(node)
       this.lastUpdate = -Infinity
     } catch {
       if (!request.signal.aborted) node.retry = performance.now() + 30000
     } finally {
       clearTimeout(timeout)
-      if (!node.mesh) { this.bytes -= node.bytes; node.bytes = 0; node.heights = undefined }
+      if (!node.mesh && !node.pendingMesh) { this.bytes -= node.bytes; node.bytes = 0; node.heights = undefined }
       node.request = undefined; this.requests--
       this.pump()
     }
@@ -438,7 +476,7 @@ export class RegionalTerrainLayer {
   }
   private release(node: Node) {
     node.mesh?.removeFromParent(); node.mesh?.customDepthMaterial?.dispose(); node.mesh?.geometry.dispose(); node.mesh?.material.dispose()
-    node.mesh = undefined; node.heights = undefined; node.gradients = undefined; node.edge = undefined; node.meshBytes = 0; this.bytes -= node.bytes; node.bytes = 0
+    node.mesh = undefined; node.heights = undefined; node.gradients = undefined; node.pendingMesh = false; node.edge = undefined; node.meshBytes = 0; this.bytes -= node.bytes; node.bytes = 0
   }
   dispose() {
     if (this.disposed) return

@@ -1,7 +1,35 @@
 import * as THREE from 'three'
 import type { SolidSurfaceBody } from './planetRenderProfiles.ts'
 
-const CORE = 256, PAGE = 260, SLOTS = 96, NEUTRAL = 127
+const CORE = 256, PAGE = 260, SLOTS = 128, NEUTRAL = 127
+const hillshadeCatalogCache = new WeakMap<typeof fetch, Map<string, Promise<Record<string, string>>>>()
+
+async function fetchHillshadeCatalog(root: string): Promise<Record<string, string>> {
+  const fetcher = globalThis.fetch
+  let byRoot = hillshadeCatalogCache.get(fetcher)
+  if (!byRoot) {
+    byRoot = new Map()
+    hillshadeCatalogCache.set(fetcher, byRoot)
+  }
+  const cached = byRoot.get(root)
+  if (cached) return cached
+  const promise = (async () => {
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort('timeout'), 15000)
+    try {
+      const response = await fetcher(root + 'catalog.json', { signal: controller.signal })
+      if (!response.ok) throw Error('Missing hillshade catalog')
+      const catalog = await response.json()
+      if (catalog.schema !== 1 || !catalog.bodies || typeof catalog.bodies !== 'object') throw Error('Invalid hillshade catalog')
+      return catalog.bodies as Record<string, string>
+    } finally {
+      clearTimeout(timeout)
+    }
+  })()
+  byRoot.set(root, promise)
+  promise.catch(() => { if (byRoot.get(root) === promise) byRoot.delete(root) })
+  return promise
+}
 type Manifest = {
   schema: number
   body: string
@@ -35,12 +63,14 @@ export class GlobalHillshadeLayer {
   private nextMetadata = 0
   private manifest?: Manifest
   private nodes: Node[] = []
+  private nodeByKey = new Map<string, Node>()
   private url = ''
   private metadata?: AbortController
   private pending = new Map<string, AbortController>()
   private residents = new Map<string, Resident>()
   private retries = new Map<string, number>()
   private wanted = new Set<string>()
+  private protectedKeys = new Set<string>()
   private queue: Node[] = []
   private active = false
   private disposed = false
@@ -66,18 +96,20 @@ export class GlobalHillshadeLayer {
     if (this.metadata || this.manifest && !this.coarseOnly || this.disposed) return
     const request = this.metadata = new AbortController(), timeout = setTimeout(() => request.abort('timeout'), 30000)
     try {
-      const root = new URL(import.meta.env.VITE_HILLSHADE_BASE_URL || `${import.meta.env.BASE_URL}hillshade/`, location.href).href
+      const env = (import.meta as { env?: Record<string, string | undefined> }).env
+      const root = new URL(env?.VITE_HILLSHADE_BASE_URL || `${env?.BASE_URL ?? '/'}hillshade/`, location.href).href
       let url = '', m: Manifest, bundled = false
       try {
-        const catalogResponse = await fetch(root + 'catalog.json', { signal: request.signal }); if (!catalogResponse.ok) throw Error('Missing hillshade catalog')
-        const catalog = await catalogResponse.json(); if (catalog.schema !== 1 || typeof catalog.bodies?.[this.bodyId] !== 'string') throw Error('Invalid hillshade catalog')
-        url = new URL(catalog.bodies[this.bodyId], root).href; if (!url.startsWith(root)) throw Error('Invalid hillshade release')
+        const bodies = await fetchHillshadeCatalog(root)
+        if (this.disposed || request.signal.aborted || this.metadata !== request) return
+        if (typeof bodies[this.bodyId] !== 'string') throw Error('Invalid hillshade catalog')
+        url = new URL(bodies[this.bodyId], root).href; if (!url.startsWith(root)) throw Error('Invalid hillshade release')
         const response = await fetch(url, { signal: request.signal }); if (!response.ok) throw Error('Missing hillshade manifest')
         m = await response.json()
       } catch (error) {
         if (request.signal.aborted) throw error
         if (this.ready.value) { this.nextMetadata = performance.now() + 30000; return }
-        url = new URL(`${import.meta.env.BASE_URL}textures/${this.bodyId}-hillshade-base.json`, location.href).href
+        url = new URL(`${env?.BASE_URL ?? '/'}textures/${this.bodyId}-hillshade-base.json`, location.href).href
         const response = await fetch(url, { signal: request.signal }); if (!response.ok) throw error
         m = await response.json(); bundled = true
       }
@@ -112,7 +144,7 @@ export class GlobalHillshadeLayer {
       this.releaseFine()
       this.base.value?.dispose(); this.base.value = base; this.tableWidth = columns; this.tableData = new Uint8Array(columns * rows * 4)
       this.channels = channels; this.mode.value = isV2 ? 2 : 1
-      this.url = url; this.manifest = m; this.coarseOnly = bundled; this.nextMetadata = performance.now() + 30000; this.nodes = nodes; this.ready.value = 1; this.lastPlan = -Infinity
+      this.url = url; this.manifest = m; this.coarseOnly = bundled; this.nextMetadata = performance.now() + 30000; this.nodes = nodes; this.nodeByKey = new Map(nodes.map(n => [n.key, n])); this.ready.value = 1; this.lastPlan = -Infinity
     } catch { if (!this.disposed) { this.failures++; this.nextMetadata = performance.now() + 30000 } }
     finally { clearTimeout(timeout); if (this.metadata === request) this.metadata = undefined }
   }
@@ -138,24 +170,50 @@ export class GlobalHillshadeLayer {
       body.updateWorldMatrix(true, false)
       const radius = (body.geometry as THREE.SphereGeometry).parameters.radius
       const local = body.worldToLocal(camera.position.clone()).divideScalar(radius)
+      const bodyInv = body.getWorldQuaternion(new THREE.Quaternion()).invert()
+      const viewDirLocal = camera.getWorldDirection(new THREE.Vector3()).applyQuaternion(bodyInv).normalize()
       const matrix = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(body.matrixWorld).multiply(new THREE.Matrix4().makeScale(radius, radius, radius))
       const frustum = new THREE.Frustum().setFromProjectionMatrix(matrix), focal = viewportHeight / (2 * Math.tan(camera.fov * Math.PI / 360))
       const candidates: { node: Node; priority: number }[] = []
+      const toTile = new THREE.Vector3()
       for (const node of this.nodes) {
         if (!frustum.intersectsBox(node.box) || local.dot(node.sphere.center) + local.length() * node.sphere.radius < .97) continue
-        const score = focal * Math.PI / this.manifest.levels[node.z].height / Math.max(.00003, node.box.distanceToPoint(local))
-        if (score < .55 || score > 3.5 && node.z !== 5) continue
-        candidates.push({ node, priority: Math.abs(Math.log2(score)) })
+        const dist = Math.max(.00003, node.box.distanceToPoint(local))
+        const score = focal * Math.PI / this.manifest.levels[node.z].height / dist
+        // Keep only the 1-2 active mip levels matching screen footprint (avoid
+        // stuffing 3 overlapping levels into the pool), while keeping z=5 unbounded
+        // above so close magnified tiles stay active.
+        if (score < .5 || score > 2.2 && node.z !== 5) continue
+        // Prioritize tiles closest to the camera and screen center across ALL levels
+        // so distant limb tiles can never crowd out center features at z=3, z=4, or z=5.
+        toTile.copy(node.sphere.center).sub(local).normalize()
+        const centerBias = 1 - THREE.MathUtils.clamp(toTile.dot(viewDirLocal), -1, 1)
+        const levelMismatch = node.z === 5 && score > 1 ? 0 : Math.abs(Math.log2(score))
+        const priority = dist + centerBias * 2.0 + levelMismatch * 0.25
+        candidates.push({ node, priority })
       }
       candidates.sort((a, b) => a.priority - b.priority || a.node.key.localeCompare(b.node.key))
       this.queue = candidates.slice(0, SLOTS).map(c => c.node); this.wanted = new Set(this.queue.map(n => n.key))
+      this.protectedKeys = new Set(this.wanted)
+      for (const node of this.queue) {
+        if (this.residents.has(node.key)) continue
+        // Retain resident coarser ancestors until this finer page finishes loading
+        // so zooming never flashes back to the coarse level-0 base normal map.
+        let z = node.z - 1, x = Math.floor(node.x / 2), y = Math.floor(node.y / 2)
+        while (z >= 1) {
+          const pKey = `${z}/${x}/${y}`
+          const pr = this.residents.get(pKey)
+          if (pr) { this.protectedKeys.add(pKey); pr.used = now; break }
+          z--; x = Math.floor(x / 2); y = Math.floor(y / 2)
+        }
+      }
       for (const [key, controller] of this.pending) if (!this.wanted.has(key)) controller.abort()
       for (const key of this.wanted) { const r = this.residents.get(key); if (r) r.used = now }
       this.lastPlan = now
     }
     let changed = false
-    for (const node of this.nodes) {
-      const r = this.residents.get(node.key); if (!r) continue
+    for (const [key, r] of this.residents) {
+      const node = this.nodeByKey.get(key); if (!node) continue
       const offset = ((this.levels.value[node.z].z + node.y) * this.tableWidth + node.x) * 4
       const fade = Math.min(255, Math.round((now - r.at) / 300 * 255))
       if (this.tableData![offset + 1] !== fade) { this.tableData![offset + 1] = fade; changed = true }
@@ -167,7 +225,7 @@ export class GlobalHillshadeLayer {
     if (!this.active || this.disposed || !this.manifest) return
     const pageBytes = PAGE * PAGE * this.channels
     for (const node of this.queue) {
-      if (this.pending.size >= 4) break
+      if (this.pending.size >= 6) break
       if (this.residents.has(node.key) || this.pending.has(node.key) || (this.retries.get(node.key) ?? 0) > now) continue
       const controller = new AbortController(); this.pending.set(node.key, controller)
       const timeout = setTimeout(() => controller.abort('timeout'), 20000)
@@ -176,10 +234,12 @@ export class GlobalHillshadeLayer {
         const used = new Set([...this.residents.values()].map(r => r.slot)); let slot = 0
         while (used.has(slot) && slot < SLOTS) slot++
         if (slot === SLOTS) {
-          const victim = [...this.residents].filter(([key]) => !this.wanted.has(key)).sort((a, b) => a[1].used - b[1].used)[0]
+          const victim = [...this.residents].filter(([key]) => !this.protectedKeys.has(key)).sort((a, b) => a[1].used - b[1].used)[0]
+            ?? [...this.residents].filter(([key]) => !this.wanted.has(key)).sort((a, b) => a[1].used - b[1].used)[0]
           if (!victim) return
           slot = victim[1].slot; this.residents.delete(victim[0])
-          const old = this.nodes.find(n => n.key === victim[0])!; this.tableData![((this.levels.value[old.z].z + old.y) * this.tableWidth + old.x) * 4] = 0
+          const old = this.nodeByKey.get(victim[0])!
+          this.tableData![((this.levels.value[old.z].z + old.y) * this.tableWidth + old.x) * 4] = 0
         }
         this.pageData!.set(data, slot * pageBytes); this.pages.value!.addLayerUpdate(slot); this.pages.value!.needsUpdate = true
         this.residents.set(node.key, { slot, at: performance.now(), used: performance.now() })
@@ -191,7 +251,7 @@ export class GlobalHillshadeLayer {
     }
   }
   private releaseFine() {
-    for (const c of this.pending.values()) c.abort(); this.pending.clear(); this.residents.clear(); this.wanted.clear(); this.queue = []
+    for (const c of this.pending.values()) c.abort(); this.pending.clear(); this.residents.clear(); this.wanted.clear(); this.protectedKeys.clear(); this.queue = []
     this.pages.value?.dispose(); this.table.value?.dispose(); this.pages.value = null; this.table.value = null; this.pageData = undefined; this.tableData?.fill(0); this.poolReady.value = 0; this.lastPlan = -Infinity
   }
   selectionSignature() { return [...this.wanted].sort().join('|') }
@@ -203,7 +263,14 @@ export class GlobalHillshadeLayer {
       maxPages: SLOTS, version: this.manifest?.version,
     }
   }
-  dispose() { this.disposed = true; this.metadata?.abort(); this.releaseFine(); this.base.value?.dispose(); this.base.value = null; this.ready.value = 0; this.mode.value = 0 }
+  releaseBase() {
+    this.metadata?.abort(); this.metadata = undefined
+    this.releaseFine()
+    this.base.value?.dispose(); this.base.value = null
+    this.manifest = undefined; this.nodes = []; this.nodeByKey.clear(); this.coarseOnly = false
+    this.ready.value = 0; this.mode.value = 0; this.nextMetadata = 0; this.active = false
+  }
+  dispose() { this.disposed = true; this.releaseBase() }
 }
 
 export const globalHillshadeDeclarations = `

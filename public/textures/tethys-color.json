@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "body": "tethys",
+  "width": 4096,
+  "height": 2048,
+  "source": "USGS Cassini global monochrome mosaic with restrained visible-reflectance reconstruction informed by NASA Very bright clean water-ice surface with subtle darker bluish equatorial lens on the leading hemisphere informed by PIA18439",
+  "colorReference": "NASA/JPL-Caltech/SSI/LPI PIA18439 (UV/green/IR enhanced global map; used only for restrained hemispheric albedo envelope and subtle chroma, never raw UV/IR RGB)",
+  "longitude": "east-positive-minus180-to180",
+  "monoPercentiles": [
+    65.0,
+    120.0,
+    175.0,
+    206.0
+  ],
+  "linearLuminanceRange": [
+    0.47432002425193787,
+    0.9038741588592529
+  ],
+  "limitations": "Reconstructed visible appearance, not calibrated global visible RGB. PIA18439 includes UV/IR bands. Monochrome mosaic shading is compressed, not fully removed. No height inferred from brightness.",
+  "deliveredSha256": "3275858104fd57c438ea2eb4772badcb78f29cf529bbc00f01b7ef31c5626d11",
+  "bytes": 5898050
+}

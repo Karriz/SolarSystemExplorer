@@ -285,9 +285,10 @@ def stamp_crater_layer(units, features):
             u = r_km / rad
             # Flat-floored complex icy crater bowl
             bowl = -depth * np.exp(-(u / 0.84) ** 4.2)
-            # Crisp rim crest with exponential ejecta taper
+            # Crisp rim crest with C2-smooth exponential ejecta taper (no step cliff at u == 1)
             rim = rim_h * np.exp(-((u - 1.02) / 0.19) ** 2)
-            ejecta = (rim_h * 0.32) * np.where(u > 1.0, np.exp(-((u - 1.0) / 0.55)), 0.0)
+            et = np.clip((u - 0.84) / 0.34, 0.0, 1.0)
+            ejecta = (rim_h * 0.32) * (et * et * (3.0 - 2.0 * et)) * np.exp(-np.maximum(0.0, u - 0.95) / 0.55)
             center = np.zeros_like(u)
             if cls == 'Peak':
                 center = (depth * 0.36) * np.exp(-(u / 0.22) ** 2)

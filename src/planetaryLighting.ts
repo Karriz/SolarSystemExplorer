@@ -184,19 +184,26 @@ export function updatePlanetaryLighting(
   state.plSunRadiusRad.value = Math.asin(Math.min(1, SUN_RADIUS_KM / sunDistKm))
   state.plSunDir.value.copy(sunVec).normalize().applyQuaternion(_inv)
 
-  // Candidate occluders: parent + sibling moons for satellites; own moons for planets.
+  // Candidate occluders: parent in slot 0 (if satellite), then sibling/child moons
+  // sorted by angular radius (radiusKm / distKm) so the most significant occluders
+  // always win slots even in large satellite systems like Saturn or Uranus.
   const candidates: BodyId[] = []
+  const secondary: { id: BodyId; angular: number }[] = []
   const parent = satelliteParents[id]
-  if (parent) {
-    candidates.push(parent)
-    for (const sat of satelliteOrder) {
-      if (sat !== id && parentOf(sat) === parent) candidates.push(sat)
-    }
-  } else {
-    for (const sat of satelliteOrder) {
-      if (parentOf(sat) === id) candidates.push(sat)
-    }
+  if (parent) candidates.push(parent)
+  for (const sat of satelliteOrder) {
+    if (sat === id) continue
+    const match = parent ? parentOf(sat) === parent : parentOf(sat) === id
+    if (!match) continue
+    const satMesh = bodies.get(sat)
+    if (!satMesh) continue
+    satMesh.getWorldPosition(_other)
+    const distKm = Math.max(1, _other.distanceTo(_pos) * AU_KM)
+    const rKm = bodyInfo[sat].radiusKm
+    secondary.push({ id: sat, angular: rKm / distKm })
   }
+  secondary.sort((a, b) => b.angular - a.angular)
+  for (const item of secondary) candidates.push(item.id)
 
   let count = 0
   state.plOblateAxis.value.set(0, 1, 0, 1)
@@ -325,7 +332,7 @@ vec3 plPlanetshineIrradiance(vec3 normalView, vec3 shineDirView) {
 
 /** Compose after surface and optional atmospheric lighting hooks. Attenuates
  * direct sunlight during analytic eclipses and adds parent planetshine. */
-export function configurePlanetaryLighting(material: THREE.Material, state: PlanetaryLightingState, bodyId: string) {
+export function configurePlanetaryLighting(material: THREE.Material, state: PlanetaryLightingState, _bodyId?: string) {
   const previous = material.onBeforeCompile
   const key = material.customProgramCacheKey()
   material.onBeforeCompile = (shader, renderer) => {
@@ -352,6 +359,6 @@ export function configurePlanetaryLighting(material: THREE.Material, state: Plan
       'irradiance += plPlanetshineIrradiance(geometryNormal, vPlanetaryShineView);\n#include <lights_fragment_end>',
     )
   }
-  material.customProgramCacheKey = () => `${key}/planetary-lighting-v1/${bodyId}`
+  material.customProgramCacheKey = () => `${key}/planetary-lighting-v2`
   material.needsUpdate = true
 }

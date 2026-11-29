@@ -2,18 +2,21 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import * as THREE from 'three'
-import { bodyOrder, enceladusOffset, titanOffset, ioOffset, europaOffset, ganymedeOffset, callistoOffset, parentOf, planetOrder, positionAt, satelliteOrder, satellitePeriods } from '../src/ephemeris.ts'
+import { bodyOrder, mimasOffset, enceladusOffset, tethysOffset, dioneOffset, rheaOffset, titanOffset, iapetusOffset, ioOffset, europaOffset, ganymedeOffset, callistoOffset, parentOf, planetOrder, positionAt, satelliteOrder, satellitePeriods } from '../src/ephemeris.ts'
 import { orientationAt } from '../src/orientation.ts'
-import { configurePlanetSurfaceMaterial, TITAN_DETAIL_PROFILE } from '../src/planetSurfaceMaterial.ts'
+import { configurePlanetSurfaceMaterial, TITAN_DETAIL_PROFILE, IAPETUS_DETAIL_PROFILE } from '../src/planetSurfaceMaterial.ts'
+import { bodyRegistry } from '../src/bodyRegistry.ts'
 import { surfaceState } from '../src/surfaceMaterial.ts'
 import { configureLiquidSurfaceMaterial, liquidMaterialState } from '../src/liquidSurfaceMaterial.ts'
 import { planetRenderProfiles } from '../src/planetRenderProfiles.ts'
 
 test('satellite registry separates moons from heliocentric planets and preserves parents', () => {
   assert.ok(bodyOrder.includes('enceladus'))
-  assert.deepEqual(satelliteOrder, ['moon', 'io', 'europa', 'ganymede', 'callisto', 'enceladus', 'titan'])
-  assert.equal(parentOf('enceladus'), 'saturn')
-  assert.equal(parentOf('titan'), 'saturn')
+  assert.deepEqual(satelliteOrder, ['moon', 'io', 'europa', 'ganymede', 'callisto', 'mimas', 'enceladus', 'tethys', 'dione', 'rhea', 'titan', 'iapetus'])
+  for (const id of ['mimas', 'enceladus', 'tethys', 'dione', 'rhea', 'titan', 'iapetus']) {
+    assert.equal(parentOf(id), 'saturn')
+    assert.ok(!planetOrder.includes(id))
+  }
   assert.equal(parentOf('io'), 'jupiter')
   assert.equal(parentOf('europa'), 'jupiter')
   assert.equal(parentOf('ganymede'), 'jupiter')
@@ -21,10 +24,9 @@ test('satellite registry separates moons from heliocentric planets and preserves
   assert.ok(!planetOrder.includes('europa'))
   assert.ok(!planetOrder.includes('ganymede'))
   assert.ok(!planetOrder.includes('callisto'))
-  assert.ok(!planetOrder.includes('titan'))
   assert.equal(parentOf('moon'), 'earth')
   assert.equal(parentOf('saturn'), 'sun')
-  assert.ok(!planetOrder.includes('enceladus') && !planetOrder.includes('moon'))
+  assert.ok(!planetOrder.includes('moon'))
   assert.ok(!planetOrder.includes('io'))
 })
 
@@ -137,4 +139,48 @@ test('Titan liquid hydrocarbon sea shader binds mask, ripples and low specular r
   assert.ok(shader.fragmentShader.includes('roughnessFactor = mix(roughnessFactor, 0.14, liq)'))
   assert.ok(shader.fragmentShader.includes('surfaceLiquidWeight = liq;'))
   assert.ok(material.customProgramCacheKey().includes('/liquid-sea-v2/0.14/0.014'))
+})
+
+for (const [id, offsetFn, radiusKm, maxErrKm] of [
+  ['mimas', mimasOffset, 185539, 20000],
+  ['tethys', tethysOffset, 294672, 6500],
+  ['dione', dioneOffset, 377415, 3500],
+  ['rhea', rheaOffset, 527068, 3500],
+]) {
+  test(`${id} follows Saturn and stays within its documented approximate JPL orbit envelope`, () => {
+    const reference = JSON.parse(readFileSync(new URL(`./fixtures/${id}/orbit-reference.json`, import.meta.url)))
+    const tilt = 23.43928 * Math.PI / 180
+    for (const sample of reference.samples) {
+      const date = new Date(sample.date)
+      const p = offsetFn(date)
+      const parent = positionAt('saturn', date)
+      const moon = positionAt(id, date)
+      assert.ok(Math.abs(Math.hypot(moon.x - parent.x, moon.y - parent.y, moon.z - parent.z) * 149597870.7 - radiusKm) < 0.01)
+      const equatorial = [p.x, -Math.sin(tilt) * p.y - Math.cos(tilt) * p.z, Math.cos(tilt) * p.y - Math.sin(tilt) * p.z].map(v => v * 149597870.7)
+      const error = Math.hypot(...equatorial.map((v, i) => v - sample.positionJ2000EquatorialKm[i]))
+      assert.ok(error < maxErrKm, `${id} ${sample.date}: orbit error ${error.toFixed(1)} km >= ${maxErrKm} km`)
+      const orientation = orientationAt(id, date)
+      assert.ok([orientation.ra, orientation.dec, orientation.w].every(Number.isFinite))
+    }
+  })
+}
+
+test('Iapetus follows Saturn on an inclined eccentric orbit within its JPL envelope and enables dark-hemisphere visibility lift', () => {
+  const reference = JSON.parse(readFileSync(new URL('./fixtures/iapetus/orbit-reference.json', import.meta.url)))
+  const tilt = 23.43928 * Math.PI / 180
+  for (const sample of reference.samples) {
+    const date = new Date(sample.date)
+    const p = iapetusOffset(date)
+    const parent = positionAt('saturn', date)
+    const moon = positionAt('iapetus', date)
+    const distKm = Math.hypot(moon.x - parent.x, moon.y - parent.y, moon.z - parent.z) * 149597870.7
+    assert.ok(distKm > 3_440_000 && distKm < 3_680_000, `Iapetus distance ${distKm} km out of eccentric range`)
+    const equatorial = [p.x, -Math.sin(tilt) * p.y - Math.cos(tilt) * p.z, Math.cos(tilt) * p.y - Math.sin(tilt) * p.z].map(v => v * 149597870.7)
+    const error = Math.hypot(...equatorial.map((v, i) => v - sample.positionJ2000EquatorialKm[i]))
+    assert.ok(error < 10000, `iapetus ${sample.date}: orbit error ${error.toFixed(1)} km`)
+    const orientation = orientationAt('iapetus', date)
+    assert.ok([orientation.ra, orientation.dec, orientation.w].every(Number.isFinite))
+  }
+  assert.ok((bodyRegistry.iapetus.visibilityLift ?? 0) > 0)
+  assert.equal(IAPETUS_DETAIL_PROFILE.visibilityLift, bodyRegistry.iapetus.visibilityLift)
 })

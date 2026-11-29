@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "body": "tethys",
+  "referenceRadiusMeters": 531100,
+  "referenceEllipsoidMeters": [
+    538400.0,
+    528300.0,
+    526300.0
+  ],
+  "referenceFigure": "NAIF pck00011.tpc BODY603_RADII triaxial ellipsoid (538.4 x 528.3 x 526.3 km)",
+  "width": 8192,
+  "height": 4096,
+  "scaleMeters": 1,
+  "minHeightMeters": -7071.2099609375,
+  "maxHeightMeters": 8137.7939453125,
+  "measuredElevationFraction": 0.0,
+  "namedFeatureConstrainedFraction": 0.5167580535275023,
+  "coverageMeaning": "IAU/USGS named feature constraint footprints (50 craters, 3 tectonic/montes features); 0% unrestricted global stereo DEM",
+  "preparedSha256": "06ec5e869da216fdede600d720668e36d0c7fc722f31ef18881fab13752ff9af",
+  "seed": 60301,
+  "sourceFiles": {
+    "mosaic.tif": {
+      "url": "https://asc-pds-services.s3.us-west-2.amazonaws.com/mosaic/Tethys_Cassini_mosaic_global_293m.tif",
+      "bytes": 66401923,
+      "sha256": "40723c3ebfaaa52a657827b37309bc84234811db1cf26a21d086e26aba2b3640"
+    },
+    "color.jpg": {
+      "url": "https://assets.science.nasa.gov/content/dam/science/psd/photojournal/pia/pia18/pia18439/PIA18439.jpg",
+      "bytes": 10809057,
+      "sha256": "aa3c249de2432699157638dae11c6f5c5e22c3dda94dd803af8666269f1a3da4"
+    },
+    "nomenclature.zip": {
+      "url": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/TETHYS_nomenclature_center_pts.zip",
+      "bytes": 176019,
+      "sha256": "ac3cbbd63998fb5667387ac93c1f78a979258e7ee5ca03acb280f506af9e0598"
+    },
+    "nomenclature-geoms.zip": {
+      "url": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/TETHYS_nomenclature_geometries_internal.zip",
+      "bytes": 217430,
+      "sha256": "7e33d6bead8eb3fb05a227daad2f71f2677441d3222cd6256d63d10a42234454"
+    }
+  }
+}

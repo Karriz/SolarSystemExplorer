@@ -268,11 +268,17 @@ def build_feature_layer(features):
         rim_h = depth * 0.34
         is_dome = diam >= 58.0
 
-        def crater_fn(r_km, az, rad=rad, depth=depth, rim_h=rim_h, is_dome=is_dome, diam=diam):
-            u = r_km / rad
+        crng = np.random.default_rng((50499 + abs(hash(c['name']))) & 0xFFFFFFFF)
+        p2, p3, p5 = crng.uniform(0.0, 2.0 * math.pi, size=3)
+        a2, a3 = (0.045 if diam >= 120.0 else 0.025) * crng.uniform(0.5, 1.0, size=2)
+
+        def crater_fn(r_km, az, rad=rad, depth=depth, rim_h=rim_h, is_dome=is_dome, diam=diam, p2=p2, p3=p3, p5=p5, a2=a2, a3=a3):
+            u = r_km / (rad * (1.0 + a2 * np.cos(2.0 * az + p2) + a3 * np.cos(3.0 * az + p3)))
+            rim_az = 1.0 + 0.14 * np.cos(2.0 * az + p3) + 0.08 * np.sin(5.0 * az + p5)
             bowl = -depth * np.exp(-(u / 0.85) ** 4.2)
-            rim = rim_h * np.exp(-((u - 1.02) / 0.18) ** 2)
-            ejecta = (rim_h * 0.30) * np.where(u > 1.0, np.exp(-((u - 1.0) / 0.52)), 0.0)
+            rim = (rim_h * rim_az) * np.exp(-((u - 1.02) / 0.19) ** 2)
+            et = np.clip((u - 0.84) / 0.34, 0.0, 1.0)
+            ejecta = (rim_h * 0.30 * rim_az) * (et * et * (3.0 - 2.0 * et)) * np.exp(-np.maximum(0.0, u - 0.95) / 0.52)
             if diam >= 160.0:
                 # Large central-ring / dome basin (Lofn, Heimdall)
                 center = (depth * 0.25) * np.exp(-((u - 0.36) / 0.12) ** 2) + (depth * 0.18) * np.exp(-(u / 0.16) ** 2)

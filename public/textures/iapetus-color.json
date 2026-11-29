@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "body": "iapetus",
+  "width": 4096,
+  "height": 2048,
+  "source": "USGS Cassini global monochrome mosaic with restrained visible-reflectance reconstruction informed by NASA Two-tone dichotomy combining USGS monochrome crater/ridge detail with PIA18436 global albedo: dark reddish-brown carbonaceous Cassini Regio (~0.05) and bright icy Roncevaux/Saragossa Terra (~0.55\u20130.70)",
+  "colorReference": "NASA/JPL-Caltech/SSI/LPI PIA18436 (UV/green/IR enhanced global map; used only for restrained hemispheric albedo envelope and subtle chroma, never raw UV/IR RGB)",
+  "longitude": "east-positive-minus180-to180",
+  "monoPercentiles": [
+    58.0,
+    126.0,
+    200.0,
+    236.0
+  ],
+  "linearLuminanceRange": [
+    0.02389536425471306,
+    0.7586697936058044
+  ],
+  "limitations": "Reconstructed visible appearance, not calibrated global visible RGB. PIA18436 includes UV/IR bands. Monochrome mosaic shading is compressed, not fully removed. No height inferred from brightness.",
+  "deliveredSha256": "cfac452ea7c2d6ccbcd4aa42782a112d2dc80a8502f97a3a489ba2e9d3739bc5",
+  "bytes": 6065758
+}

@@ -2,20 +2,20 @@ import * as THREE from 'three'
 import { rayEllipsoidInterval } from './atmosphereMath'
 import { giantBodies, giantPlanetProfiles, giantBoundaryRadius, isGiantBody, AU_KM } from './giantPlanetProfiles'
 import { bodyInfo, bodyOrder, orbitPathAt, planetOrder, positionAt, radiusAu, satelliteOrder, satelliteParents, satellitePeriods, parentOf, type BodyId } from './ephemeris'
+import { bodyRegistry } from './bodyRegistry'
 import { textureSources } from './textureSources'
 import { orientationAt } from './orientation'
 import { constrainCamera, SURFACE_CLEARANCE } from './cameraSafety'
-import { GlobeTileLayer } from './GlobeTileLayer'
 import { createCameraOrbit, type BodyCameraControls } from './cameraOrbit'
 import { GlobeTerrainLayer, type TerrainStatus } from './GlobeTerrainLayer'
 import { CubeTerrainLayer } from './CubeTerrainLayer'
 import { cubeSphereGeometry } from './cubeSphere'
 import { PlanetSurfaceRenderer, type SurfaceColorStatus } from './PlanetSurfaceRenderer'
-import { isSolidSurfaceBody, solidSurfaceBodies, planetRenderProfiles, type SolidSurfaceProfile, type SolidSurfaceBody } from './planetRenderProfiles'
+import { isSolidSurfaceBody, planetRenderProfiles, type SolidSurfaceProfile, type SolidSurfaceBody } from './planetRenderProfiles'
 import { terrainBodies, type TerrainBody } from './terrain'
 import { RegionalTerrainLayer, type RegionalMetrics } from './RegionalTerrainLayer'
 import { EarthSurfaceRenderer } from './EarthSurfaceRenderer'
-import { surfaceState } from './surfaceMaterial'
+import { surfaceState, type SurfaceState } from './surfaceMaterial'
 import { geoDirection, pilotLocations } from './terrainPilot'
 import { fitTerrainShadow } from './terrainShadows'
 import { AtmosphereRenderPipeline } from './AtmosphereRenderPipeline'
@@ -24,8 +24,10 @@ import { CelestialSky } from './celestialSky'
 import { planetaryLightingState, updatePlanetaryLighting, type PlanetaryLightingState } from './planetaryLighting'
 
 export type ScreenMarker = { id: BodyId; x: number; y: number; visible: boolean }
+export type OrbitFilter = { planets: boolean; moons: boolean; smallBodies: boolean }
 const DAY_MS = 86400000
 const DEG = Math.PI / 180
+const MAX_RESIDENT_SOLID_SURFACES = 4
 
 function vector(id: BodyId, date: Date): THREE.Vector3 {
   const p = positionAt(id, date)
@@ -82,6 +84,7 @@ export class ExplorerScene {
   selected: BodyId = 'sun'
   date = new Date()
   showOrbits = true
+  private orbitFilter: OrbitFilter = { planets: true, moons: true, smallBodies: true }
   onMarkers: (markers: ScreenMarker[]) => void
   private frame = 0
   private previousFrameTime: number | null = null
@@ -98,14 +101,14 @@ export class ExplorerScene {
   private textureLoader = new THREE.TextureLoader()
   private earthSurface!: EarthSurfaceRenderer
   private planetSurfaces = new Map<SolidSurfaceBody, PlanetSurfaceRenderer>()
+  private recentSolidSurfaces: SolidSurfaceBody[] = []
   private terrainHillshade = { value: 1 }
   private venusHillshade = { value: 0 }
   private titanHillshade = { value: 0 }
   private disposed = false
-  private surfaceTiles: GlobeTileLayer
   private terrain = new Map<TerrainBody, GlobeTerrainLayer | CubeTerrainLayer>()
   private planetaryLights = new Map<BodyId, PlanetaryLightingState>()
-  private surfaces = { earth: surfaceState(), moon: surfaceState(), mars: surfaceState(), mercury: surfaceState(), venus: surfaceState(), enceladus: surfaceState(), titan: surfaceState(), io: surfaceState(), europa: surfaceState(), ganymede: surfaceState(), callisto: surfaceState() }
+  private surfaces = new Map<BodyId, SurfaceState>()
   private regional = new Map<'earth' | 'moon', RegionalTerrainLayer>()
   private pilotMetricsKey = ''
   private onPilotStatus?: (body: 'earth' | 'moon', metrics: RegionalMetrics) => void
@@ -171,15 +174,15 @@ export class ExplorerScene {
     this.createBodies()
     for (const id of bodyOrder) {
       if (id !== 'sun' && !isGiantBody(id)) this.planetaryLights.set(id, planetaryLightingState())
+      if (id === 'earth' || isSolidSurfaceBody(id)) this.surfaces.set(id, surfaceState())
     }
-    this.surfaceTiles = new GlobeTileLayer(this.bodies, this.renderer, new Set(['earth', ...solidSurfaceBodies]))
     const terrainUrl = new URL(import.meta.env.VITE_TERRAIN_BASE_URL || `${import.meta.env.BASE_URL}terrain/`, window.location.href).href
     for (const id of terrainBodies) {
       if (isSolidSurfaceBody(id)) {
-        const surface = new PlanetSurfaceRenderer(id, this.bodies.get(id)!, this.surfaces[id],
+        const surface = new PlanetSurfaceRenderer(id, this.bodies.get(id)!, this.surfaces.get(id)!,
           this.renderer, terrainUrl, id === 'venus' ? this.venusHillshade : id === 'titan' ? this.titanHillshade : this.terrainHillshade, onTerrainStatus, onColorStatus,
           id === 'mars' || id === 'venus' || id === 'titan' ? this.renderPipeline.atmospheres[id].lighting : undefined,
-          this.planetaryLights.get(id))
+          this.planetaryLights.get(id), () => makeTexture(id))
         this.planetSurfaces.set(id, surface)
         this.terrain.set(id, surface.terrain)
       } else {
@@ -187,9 +190,9 @@ export class ExplorerScene {
           terrainUrl, undefined, id, undefined, this.terrainHillshade))
       }
     }
-    this.earthSurface = new EarthSurfaceRenderer(this.bodies.get('earth')!, this.surfaces.earth, this.renderer, this.renderPipeline.atmosphere.lighting, this.planetaryLights.get('earth'))
+    this.earthSurface = new EarthSurfaceRenderer(this.bodies.get('earth')!, this.surfaces.get('earth')!, this.renderer, this.renderPipeline.atmosphere.lighting, this.planetaryLights.get('earth'))
     this.regional.set('earth', this.earthSurface.terrain)
-    this.regional.set('moon', new RegionalTerrainLayer(this.bodies.get('moon')!, 'moon', this.surfaces.moon))
+    this.regional.set('moon', new RegionalTerrainLayer(this.bodies.get('moon')!, 'moon', this.surfaces.get('moon')!))
     this.updateBodyOrientations()
     this.createOrbits()
     this.resizeObserver = new ResizeObserver(() => this.resize())
@@ -281,6 +284,8 @@ export class ExplorerScene {
       const points = orbitPathAt(id, this.date).map(p => new THREE.Vector3(p.x, p.y, p.z))
       const geometry = new THREE.BufferGeometry().setFromPoints(points)
       const orbit = new THREE.LineLoop(geometry, new THREE.LineBasicMaterial({ color: id === 'earth' ? '#6b9fc2' : '#668092', transparent: true, opacity: id === 'earth' ? .37 : .21, depthWrite: false }))
+      orbit.userData.bodyId = id
+      orbit.userData.orbitGroup = bodyRegistry[id].category === 'planet' ? 'planets' : 'smallBodies'
       this.scene.add(orbit)
       this.orbits.push(orbit)
       this.planetOrbits.set(id, orbit)
@@ -288,12 +293,23 @@ export class ExplorerScene {
     this.planetOrbitDate = this.date.getTime()
     for (const id of satelliteOrder) {
       const orbit = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: '#b1b9c0', transparent: true, opacity: .5, depthWrite: false }))
+      orbit.userData.bodyId = id
       orbit.userData.parent = parentOf(id)
+      orbit.userData.orbitGroup = 'moons'
       this.scene.add(orbit)
       this.orbits.push(orbit)
       this.satelliteOrbits.set(id, orbit)
     }
     this.updateMoonOrbit()
+    this.applyOrbitVisibility()
+  }
+
+  private applyOrbitVisibility() {
+    for (const orbit of this.orbits) {
+      const group = orbit.userData.orbitGroup as keyof OrbitFilter | undefined
+      const selectedOrbit = orbit.userData.bodyId === this.selected
+      orbit.visible = this.showOrbits && (selectedOrbit || !group || this.orbitFilter[group])
+    }
   }
 
   private updateMoonOrbit() {
@@ -328,7 +344,20 @@ export class ExplorerScene {
     this.updatePlanetOrbits()
     this.updateMoonOrbit()
   }
-  setOrbits(visible: boolean) { this.showOrbits = visible; this.orbits.forEach(o => { o.visible = visible }) }
+  setOrbits(visible: boolean) { this.showOrbits = visible; this.applyOrbitVisibility() }
+  setOrbitFilter(patch: Partial<OrbitFilter>) {
+    this.orbitFilter = { ...this.orbitFilter, ...patch }
+    this.applyOrbitVisibility()
+  }
+  private touchSolidSurface(id: SolidSurfaceBody) {
+    const idx = this.recentSolidSurfaces.indexOf(id)
+    if (idx >= 0) this.recentSolidSurfaces.splice(idx, 1)
+    this.recentSolidSurfaces.unshift(id)
+    while (this.recentSolidSurfaces.length > MAX_RESIDENT_SOLID_SURFACES) {
+      const victim = this.recentSolidSurfaces.pop()!
+      if (victim !== this.selected) this.planetSurfaces.get(victim)?.evict()
+    }
+  }
   setTerrain(enabled: boolean, body?: BodyId) { this.terrain.forEach((layer, id) => { if (!body || id === body) layer.setEnabled(enabled) }); this.regional.forEach((layer, id) => { if (!body || id === body) layer.setEnabled(enabled) }) }
   setTerrainExaggeration(value: number, body?: BodyId) { this.terrain.forEach((layer, id) => { if (!body || id === body) layer.setExaggeration(value) }); this.regional.forEach((layer, id) => { if (!body || id === body) layer.setExaggeration(value) }) }
   setTerrainHillshade(enabled: boolean) { this.terrainHillshade.value = enabled ? 1 : 0 }
@@ -381,17 +410,18 @@ export class ExplorerScene {
   }
   pilotMetrics() {
     // Final-frame diagnostics include HDR allocation and compatibility fallback.
-    return { renderPipeline: this.renderPipeline.metrics(), surfaces: { ...Object.fromEntries([...this.planetSurfaces].map(([id, surface]) => [id, surface.metrics()])), earth: this.earthSurface.metrics() }, hillshade: Object.fromEntries([...this.planetSurfaces].map(([id, surface]) => [id, surface.hillshade.metrics()])), selected: this.selected, elevationDecoder: 'libwebp-wasm', sunElevationDegrees: THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(this.camera.position.clone().normalize().dot(this.sunLight.position.clone().sub(this.bodies.get(this.selected)!.position).normalize()), -1, 1))), altitudeMeters: this.lastAltitudeMeters, classificationReady: this.earthSurface.vectors.metrics().ready, lunarSourceError: '', global: Object.fromEntries([...this.terrain].map(([id, layer]) => [id, layer.metrics()])), regional: Object.fromEntries([...this.regional].map(([id, layer]) => [id, layer.metrics()])),
-      renderer: { calls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles, textures: this.renderer.info.memory.textures, geometries: this.renderer.info.memory.geometries } }
+    return { renderPipeline: this.renderPipeline.metrics(), surfaces: { ...Object.fromEntries([...this.planetSurfaces].map(([id, surface]) => [id, surface.metrics()])), earth: this.earthSurface.metrics() }, residentSolidSurfaces: this.recentSolidSurfaces.filter(id => this.planetSurfaces.get(id)?.resident), hillshade: Object.fromEntries([...this.planetSurfaces].map(([id, surface]) => [id, surface.hillshade.metrics()])), selected: this.selected, elevationDecoder: 'libwebp-wasm', sunElevationDegrees: THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(this.camera.position.clone().normalize().dot(this.sunLight.position.clone().sub(this.bodies.get(this.selected)!.position).normalize()), -1, 1))), altitudeMeters: this.lastAltitudeMeters, classificationReady: this.earthSurface.vectors.metrics().ready, lunarSourceError: '', global: Object.fromEntries([...this.terrain].map(([id, layer]) => [id, layer.metrics()])), regional: Object.fromEntries([...this.regional].map(([id, layer]) => [id, layer.metrics()])),
+      renderer: { calls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles, textures: this.renderer.info.memory.textures, geometries: this.renderer.info.memory.geometries, programs: this.renderer.info.programs?.length ?? 0 } }
   }
 
   focus(id: BodyId) {
     this.pilotAltitude = null
     this.recenterControls(isGiantBody(id) ? (giantPlanetProfiles[id].equatorialKm + 20) / AU_KM : radiusAu(id))
     this.selected = id
+    this.applyOrbitVisibility()
     this.origin.copy(vector(id, this.date))
     this.focusDirection = null
-    if (id === 'earth' || id === 'enceladus' || id === 'titan' || id === 'io' || id === 'europa' || id === 'ganymede' || id === 'callisto' || isGiantBody(id)) {
+    if (id === 'earth' || (!!satelliteParents[id] && id !== 'moon') || isGiantBody(id)) {
       // Show the illuminated hemisphere and terminator on initial focus.
       const towardSun = vector('sun', this.date).sub(vector(id, this.date)).normalize()
       const current = this.camera.position.clone().sub(this.controls.target).normalize()
@@ -400,12 +430,13 @@ export class ExplorerScene {
       this.focusDirection = tangent.normalize().multiplyScalar(Math.sqrt(1 - .3 * .3)).addScaledVector(towardSun, .3)
     }
     const r = radiusAu(id)
-    this.focusDistance = id === 'sun' ? .05 : satelliteParents[id] ? r * 7 : Math.max(r * 9, .000085)
+    this.focusDistance = id === 'sun' ? .05 : satelliteParents[id] ? r * 7 : r * 9
   }
 
   overview() {
     this.recenterControls(radiusAu('sun'))
     this.selected = 'sun'
+    this.applyOrbitVisibility()
     this.origin.set(0, 0, 0)
     this.focusDistance = 20
     this.focusDirection = null
@@ -470,10 +501,8 @@ export class ExplorerScene {
       ellipsoid: isGiantBody(this.selected) ? new THREE.Vector3(giantPlanetProfiles[this.selected].equatorialKm,
         giantPlanetProfiles[this.selected].polarKm, giantPlanetProfiles[this.selected].equatorialKm).divideScalar(AU_KM) : undefined }, this.focusDistance === null)
     const now = performance.now(), viewportHeight = this.container.clientHeight * this.renderer.getPixelRatio()
-    let terrainBody: TerrainBody | null = null
     for (const [id, layer] of this.terrain) {
       layer.update(this.camera, viewportHeight, now, this.surfaceSelected(id))
-      if (layer.active) terrainBody = id
     }
     for (const [id, layer] of this.regional) layer.update(this.camera, viewportHeight, now, this.selected === id)
     if (this.pilotAltitude) {
@@ -488,11 +517,19 @@ export class ExplorerScene {
     this.controls.update(deltaSeconds)
     // Sample after smoothed zoom has moved the camera: its footprint may
     // already be over different terrain in this frame.
-    const collisionSurfaces = bodyOrder.map(id => ({
-      center: this.bodies.get(id)!.position,
-      radius: this.giantRadius(id, this.camera.position) ?? this.regional.get(id as 'earth' | 'moon')?.cameraSurfaceRadius(this.camera.position)
-        ?? this.terrain.get(id as TerrainBody)?.cameraSurfaceRadius(this.camera.position) ?? radiusAu(id),
-    }))
+    const collisionSurfaces = bodyOrder.map(id => {
+      const center = this.bodies.get(id)!.position
+      const baseRadius = radiusAu(id)
+      // Distant bodies never need per-frame terrain surface sampling or raycasts.
+      if (id !== this.selected && center.distanceToSquared(this.camera.position) > (baseRadius * 5) ** 2) {
+        return { center, radius: baseRadius }
+      }
+      return {
+        center,
+        radius: this.giantRadius(id, this.camera.position) ?? this.regional.get(id as 'earth' | 'moon')?.cameraSurfaceRadius(this.camera.position)
+          ?? this.terrain.get(id as TerrainBody)?.cameraSurfaceRadius(this.camera.position) ?? baseRadius,
+      }
+    })
     const selectedSurface = collisionSurfaces[bodyOrder.indexOf(this.selected)]
     this.controls.minDistance = selectedSurface.radius + SURFACE_CLEARANCE
     const near = constrainCamera(
@@ -514,8 +551,11 @@ export class ExplorerScene {
     this.earthSurface.update(this.camera, viewportHeight, now, this.selected === 'earth')
     this.regional.get('earth')?.updateShadeCamera(this.camera)
     this.regional.get('moon')?.updateShadeCamera(this.camera)
-    this.planetSurfaces.forEach((surface, id) => surface.update(this.camera, viewportHeight, now, this.surfaceSelected(id)))
-    this.surfaceTiles.update(this.camera, viewportHeight, now, terrainBody)
+    this.planetSurfaces.forEach((surface, id) => {
+      const active = this.surfaceSelected(id)
+      if (active) this.touchSolidSurface(id)
+      surface.update(this.camera, viewportHeight, now, active)
+    })
     const closeTerrain = this.selected === 'moon' ? !!this.terrain.get('moon')?.active
       : !!this.regional.get(this.selected as 'earth' | 'moon')?.metrics().ready
     const shadowWeight = closeTerrain && (this.bodyTerrainShadows.get(this.selected) ?? this.terrainShadows) ? 1 - THREE.MathUtils.smoothstep(this.lastAltitudeMeters, 30000, 50000) : 0
@@ -585,10 +625,11 @@ export class ExplorerScene {
     this.resizeObserver.disconnect()
     this.controls.dispose()
     this.regional.forEach((layer, id) => { if (id !== 'earth') layer.dispose() })
-    Object.values(this.surfaces).forEach(s => s.classification.value?.dispose())
-    Object.values(this.surfaces).forEach(s => s.detailMap.value?.dispose())
-    Object.values(this.surfaces).forEach(s => s.mediumDetailMap.value?.dispose())
-    this.surfaceTiles.dispose()
+    this.surfaces.forEach(s => {
+      s.classification.value?.dispose()
+      s.detailMap.value?.dispose()
+      s.mediumDetailMap.value?.dispose()
+    })
     this.terrain.forEach((layer, id) => { if (!isSolidSurfaceBody(id)) layer.dispose() })
     // Atmosphere-owned proxy meshes detach before generic scene disposal.
     this.renderPipeline.dispose()

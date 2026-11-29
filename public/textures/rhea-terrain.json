@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "body": "rhea",
+  "referenceRadiusMeters": 763800,
+  "referenceEllipsoidMeters": [
+    765000.0,
+    763100.0,
+    762400.0
+  ],
+  "referenceFigure": "NAIF pck00011.tpc BODY605_RADII triaxial ellipsoid (765.0 x 763.1 x 762.4 km)",
+  "width": 8192,
+  "height": 4096,
+  "scaleMeters": 1,
+  "minHeightMeters": -4973.5927734375,
+  "maxHeightMeters": 2857.29052734375,
+  "measuredElevationFraction": 0.0,
+  "namedFeatureConstrainedFraction": 0.28155876591453965,
+  "coverageMeaning": "IAU/USGS named feature constraint footprints (82 craters, 15 tectonic/montes features); 0% unrestricted global stereo DEM",
+  "preparedSha256": "8554bb36a70b2f639b6f5c73e9081469a929b53ec92f9479fca62554bfa84dcc",
+  "seed": 60501,
+  "sourceFiles": {
+    "mosaic.tif": {
+      "url": "https://asc-pds-services.s3.us-west-2.amazonaws.com/mosaic/Rhea_Cassini_Voyager_mosaic_global_417m.tif",
+      "bytes": 66401915,
+      "sha256": "ce537c3c93670a0d4ea5a64b99bffb76ff308727eb3eabeee0a38cf9f6f1abc7"
+    },
+    "color.jpg": {
+      "url": "https://assets.science.nasa.gov/content/dam/science/psd/photojournal/pia/pia18/pia18438/PIA18438.jpg",
+      "bytes": 10389170,
+      "sha256": "4a3f4c5cca6ec558a6dcd664ee818dd700df527fc07fe623d1c56d4e2ae81bc4"
+    },
+    "nomenclature.zip": {
+      "url": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/RHEA_nomenclature_center_pts.zip",
+      "bytes": 414397,
+      "sha256": "5b7f8a437c5a8febfb893dd44da81ec55db45934b6a8d0ae4201ff2f55649098"
+    },
+    "nomenclature-geoms.zip": {
+      "url": "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com/RHEA_nomenclature_geometries_internal.zip",
+      "bytes": 217366,
+      "sha256": "e300988366ea330fca737d1896d8cf4c78e05ca120d8fb4d092d164127cc01f8"
+    }
+  }
+}

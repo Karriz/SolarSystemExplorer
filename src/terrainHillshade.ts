@@ -11,15 +11,18 @@ export function configureTerrainHillshade(
   material: THREE.Material,
   enabled: HillshadeState,
   texture?: GlobalHillshadeLayer,
-  options: { cubeMesh?: boolean; radiusMeters?: number } = {},
+  options: { cubeMesh?: boolean; radiusMeters?: number; meshSpacingMeters?: number } = {},
 ) {
   const cubeMesh = options.cubeMesh ?? false
   const radiusMeters = options.radiusMeters ?? 1737400
+  const meshSpacingMeters = options.meshSpacingMeters ?? 0
   const previous = material.onBeforeCompile
   const previousKey = material.customProgramCacheKey()
   material.onBeforeCompile = (shader, renderer) => {
     previous.call(material, shader, renderer)
     shader.uniforms.terrainHillshadeEnabled = enabled
+    shader.uniforms.hsRadiusMeters = { value: radiusMeters }
+    shader.uniforms.hsMeshSpacingMeters = { value: meshSpacingMeters }
     if (texture) {
       Object.assign(shader.uniforms, {
         hsGlobalBase: texture.base,
@@ -39,7 +42,7 @@ export function configureTerrainHillshade(
       vHsRotX = normalize(normalMatrix * vec3(1.0, 0.0, 0.0));
       vHsRotY = normalize(normalMatrix * vec3(0.0, 1.0, 0.0));
       vHsRotZ = normalize(normalMatrix * vec3(0.0, 0.0, 1.0));`)
-    shader.fragmentShader = `varying vec3 vTerrainHillshadeNormal; varying vec3 vTerrainHillshadeRadial; varying vec3 vHsRotX; varying vec3 vHsRotY; varying vec3 vHsRotZ; uniform float terrainHillshadeEnabled;\n${shader.fragmentShader}`
+    shader.fragmentShader = `varying vec3 vTerrainHillshadeNormal; varying vec3 vTerrainHillshadeRadial; varying vec3 vHsRotX; varying vec3 vHsRotY; varying vec3 vHsRotZ; uniform float terrainHillshadeEnabled; uniform float hsRadiusMeters; uniform float hsMeshSpacingMeters;\n${shader.fragmentShader}`
     if (texture) shader.fragmentShader = globalHillshadeDeclarations + shader.fragmentShader
 
     // Schema 2 (RG8 tangent-space normals): apply before close-range triplanar detail
@@ -68,10 +71,16 @@ export function configureTerrainHillshade(
         vec3 hsMapBodyNormal = normalize(hsEastN * hsDynamicSlope.x + hsNorthN * hsDynamicSlope.y + hsRadN * hsNz);
         ${cubeMesh ? `
         // Cross-fade smoothly from 1 km streamed normals into finer measured cube-mesh
-        // vertex normals as camera descends, preventing double-counted slopes.
-        float hsTexelMeters = 3.14159265359 * ${radiusMeters.toFixed(1)} / max(1.0, hsGlobalLevels[5].y);
+        // vertex normals ONLY once the drawn tile's actual vertex spacing approaches
+        // the normal-map texel scale. Coarse/mid tiles keep full streamed relief so
+        // shading never disappears mid-zoom while finer tiles stream in.
+        float hsTexelMeters = 3.14159265359 * hsRadiusMeters / max(1.0, hsGlobalLevels[5].y);
         float hsCamMeters = length(vViewPosition) * 149597870700.0;
-        hsDynamicWeight = smoothstep(hsTexelMeters * 35.0, hsTexelMeters * 180.0, hsCamMeters) * terrainHillshadeEnabled;
+        float hsMeshReady = hsMeshSpacingMeters > 0.0
+          ? (1.0 - smoothstep(hsTexelMeters * 0.85, hsTexelMeters * 2.2, hsMeshSpacingMeters))
+          : 1.0;
+        float hsNearFade = smoothstep(hsTexelMeters * 15.0, hsTexelMeters * 60.0, hsCamMeters);
+        hsDynamicWeight = mix(1.0, hsNearFade, hsMeshReady) * terrainHillshadeEnabled;
         ` : `
         hsDynamicWeight = terrainHillshadeEnabled;
         `}
@@ -123,6 +132,6 @@ export function configureTerrainHillshade(
       `}
       #include <lights_physical_fragment>`)
   }
-  material.customProgramCacheKey = () => `${previousKey}/terrain-relief-normals-v6/${texture ? (cubeMesh ? 'cube' : 'globe') : 'mesh'}/${Math.round(radiusMeters)}`
+  material.customProgramCacheKey = () => `${previousKey}/terrain-relief-normals-v8/${texture ? (cubeMesh ? 'cube' : 'globe') : 'mesh'}`
   material.needsUpdate = true
 }
