@@ -1,7 +1,9 @@
 import * as THREE from 'three'
 import { rayEllipsoidInterval } from './atmosphereMath'
 import { giantBodies, giantPlanetProfiles, giantBoundaryRadius, isGiantBody, AU_KM } from './giantPlanetProfiles'
-import { bodyInfo, bodyOrder, heliocentricVelocityAt, isHyperbolicBody, julianDate, orbitPathAt, positionAt, radiusAu, satelliteOrder, satelliteParents, satellitePeriods, parentOf, type BodyId } from './ephemeris'
+import { bodyInfo, bodyOrder, heliocentricOrbitPoint, heliocentricOrbitRange, heliocentricVelocityAt, isHyperbolicBody, julianDate, positionAt, radiusAu, satelliteOffsetAt, satelliteOrder, satelliteParents, satellitePeriods, parentOf, type BodyId } from './ephemeris'
+import { heliocentricKeplerianPosition, keplerianSatelliteOffset } from './ephemeris'
+import { OrbitLine, type OrbitSampler } from './orbitLines'
 import { bodyRegistry } from './bodyRegistry'
 import { textureSources } from './textureSources'
 import { orientationAt } from './orientation'
@@ -14,7 +16,7 @@ import { PlanetSurfaceRenderer, type SurfaceColorStatus } from './PlanetSurfaceR
 import { isSolidSurfaceBody, planetRenderProfiles, type SolidSurfaceProfile, type SolidSurfaceBody } from './planetRenderProfiles'
 import { isSmallBodyMesh, smallBodyProfiles } from './smallBodyProfiles'
 import { acquireRegolithTexture, configureSmallBodyMaterial, MeshBvh, radialSmallBodyRadius, raycastSmallBodyMesh, releaseRegolithTexture, SmallBodyMeshRenderer } from './SmallBodyMeshRenderer'
-import { buildProceduralAsteroidMesh, catalogBodyOrbitPoints, catalogBodyPosition, catalogSpinState, previewArchetype, type CatalogSmallBody } from './SmallBodyCatalog'
+import { buildProceduralAsteroidMesh, catalogBodyPosition, catalogSpinState, previewArchetype, type CatalogSmallBody } from './SmallBodyCatalog'
 import type { AsteroidArchetype } from './proceduralAsteroid'
 import { CometActivityRenderer, cometProfiles, isActiveComet } from './CometActivityRenderer'
 import { isPlumeBody, MoonPlumeRenderer, type PlumeBody } from './MoonPlumeRenderer'
@@ -40,7 +42,8 @@ type DynamicSmallBodyEntry = {
   mesh: THREE.Mesh
   childMesh: THREE.Mesh | null
   bvh: MeshBvh | null
-  orbit: THREE.LineLoop
+  orbit: THREE.Line
+  orbitLine: OrbitLine
   pinned: boolean
   maxRadiusAu: number
   archetype: AsteroidArchetype
@@ -118,10 +121,33 @@ export class ExplorerScene {
   private container: HTMLElement
   private sunLight: THREE.PointLight
   private terrainSun = new THREE.DirectionalLight('#fff0d0', 0)
-  private satelliteOrbits = new Map<BodyId, THREE.LineLoop>()
-  private moonOrbitDate = 0
-  private planetOrbits = new Map<BodyId, THREE.Line>()
-  private planetOrbitDate = 0
+  private satelliteOrbits = new Map<BodyId, THREE.Line>()
+  private orbitRebuildCursor = 0
+  /** Simulated days per real second while time plays inside the render loop (0 = paused). */
+  private playbackRate = 0
+  /** Latest playable instant (JPL approximate elements end in 2050). */
+  static readonly PLAYBACK_END = Date.UTC(2049, 11, 31, 23, 59, 59)
+  /** Called every frame time advances during playback; `ended` when the data range end stops it. */
+  onDateChange: ((date: Date, ended: boolean) => void) | null = null
+  /** Called when the browser drops or restores the WebGL drawing context. */
+  onContextLossChange: ((lost: boolean) => void) | null = null
+  private contextLost = false
+  private readonly handleContextLost = (event: Event) => {
+    event.preventDefault()
+    if (this.contextLost || this.disposed) return
+    this.contextLost = true
+    cancelAnimationFrame(this.frame)
+    this.frame = 0
+    this.onContextLossChange?.(true)
+  }
+  private readonly handleContextRestored = () => {
+    if (!this.contextLost || this.disposed) return
+    this.contextLost = false
+    this.previousFrameTime = null
+    this.resize()
+    this.onContextLossChange?.(false)
+    this.frame = requestAnimationFrame(this.tick)
+  }
   private textureLoader = new THREE.TextureLoader()
   private earthSurface!: EarthSurfaceRenderer
   private planetSurfaces = new Map<SolidSurfaceBody, PlanetSurfaceRenderer>()
@@ -208,6 +234,8 @@ export class ExplorerScene {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
     this.renderer.toneMappingExposure = 1.7
     this.renderPipeline = new AtmosphereRenderPipeline(this.renderer)
+    this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost)
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored)
     container.appendChild(this.renderer.domElement)
     this.camera = new THREE.PerspectiveCamera(48, 1, 0.000001, 200)
     this.camera.position.set(0, 8, 19)
@@ -359,33 +387,76 @@ export class ExplorerScene {
   private createOrbits() {
     const heliocentricBodies = bodyOrder.filter(id => id !== 'sun' && !satelliteParents[id])
     for (const id of heliocentricBodies) {
-      const points = orbitPathAt(id, this.date).map(p => new THREE.Vector3(p.x, p.y, p.z))
-      const geometry = new THREE.BufferGeometry().setFromPoints(points)
       const isPlanet = bodyRegistry[id].category === 'planet'
       const isProminent = Boolean(bodyRegistry[id].prominent)
       const hyperbolic = isHyperbolicBody(id)
       const color = id === 'earth' ? '#6b9fc2' : hyperbolic ? '#8ea8ff' : isPlanet ? '#668092' : '#7b8794'
       const opacity = id === 'earth' ? .37 : hyperbolic ? .28 : isPlanet ? .21 : isProminent ? .24 : .13
       const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity, depthWrite: false })
-      const orbit = hyperbolic ? new THREE.Line(geometry, mat) : new THREE.LineLoop(geometry, mat)
-      orbit.userData.bodyId = id
-      orbit.userData.orbitGroup = isPlanet ? 'planets' : 'smallBodies'
-      this.scene.add(orbit)
-      this.orbits.push(orbit)
-      this.planetOrbits.set(id, orbit)
+      const sampler: OrbitSampler = {
+        point: (date, offset) => heliocentricOrbitPoint(id, date, offset),
+        range: date => heliocentricOrbitRange(id, date),
+        samples: 256,
+      }
+      const orbit = new OrbitLine(sampler, mat, !hyperbolic)
+      this.addOrbitLine(orbit, { bodyId: id, orbitGroup: isPlanet ? 'planets' : 'smallBodies' })
     }
-    this.planetOrbitDate = this.date.getTime()
     for (const id of satelliteOrder) {
-      const orbit = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: '#b1b9c0', transparent: true, opacity: .5, depthWrite: false }))
-      orbit.userData.bodyId = id
-      orbit.userData.parent = parentOf(id)
-      orbit.userData.orbitGroup = 'moons'
-      this.scene.add(orbit)
-      this.orbits.push(orbit)
-      this.satelliteOrbits.set(id, orbit)
+      const periodMs = satellitePeriods[id]! * DAY_MS
+      // Built-in moons use several analytic models, so sample them in time;
+      // one radian of offset is 1/(2 pi) of an orbital period.
+      const sampler: OrbitSampler = {
+        point: (date, offset) => satelliteOffsetAt(id, offset === 0 ? date : new Date(date.getTime() + offset / (2 * Math.PI) * periodMs)),
+        range: () => ({ closed: true, lo: -Math.PI, hi: Math.PI }),
+        samples: 160,
+      }
+      const orbit = new OrbitLine(sampler, new THREE.LineBasicMaterial({ color: '#b1b9c0', transparent: true, opacity: .5, depthWrite: false }), true)
+      this.addOrbitLine(orbit, { bodyId: id, parent: parentOf(id), orbitGroup: 'moons' })
+      this.satelliteOrbits.set(id, orbit.line)
     }
-    this.updateMoonOrbit()
     this.applyOrbitVisibility()
+  }
+
+  private addOrbitLine(orbit: OrbitLine, userData: { bodyId: BodyId; parent?: BodyId; orbitGroup: keyof OrbitFilter }) {
+    orbit.build(this.date)
+    Object.assign(orbit.line.userData, userData, { orbitLine: orbit })
+    this.scene.add(orbit.line)
+    this.orbits.push(orbit.line)
+  }
+
+  /**
+   * Rebuild orbit lines whose body has moved since they were built, so the
+   * densely sampled vertices around each body follow it. The focused orbit is
+   * refreshed every frame; others round-robin within a small per-frame budget.
+   * Stale lines remain geometrically correct because they stay positioned at
+   * their build-time anchor.
+   */
+  private updateOrbitLines() {
+    const now = this.date.getTime()
+    const selectedDyn = this.selectedDynamicId ? this.dynamicBodies.get(this.selectedDynamicId) : undefined
+    if (selectedDyn && selectedDyn.orbit.visible && selectedDyn.orbitLine.builtAt !== now) selectedDyn.orbitLine.build(this.date)
+    const lines = this.orbits
+    for (const line of lines) {
+      if (selectedDyn || line.userData.bodyId !== this.selected || !line.visible) continue
+      const orbit = line.userData.orbitLine as OrbitLine
+      if (orbit.builtAt !== now) orbit.build(this.date)
+    }
+    for (const entry of this.dynamicBodies.values()) {
+      if (entry !== selectedDyn && entry.orbit.visible && entry.orbitLine.builtAt !== now) entry.orbitLine.build(this.date)
+    }
+    let budget = 10
+    for (let n = 0; n < lines.length && budget > 0; n++) {
+      const line = lines[(this.orbitRebuildCursor + n) % lines.length]
+      const orbit = line.userData.orbitLine as OrbitLine
+      if (!line.visible || orbit.builtAt === now) continue
+      orbit.build(this.date)
+      budget--
+    }
+    this.orbitRebuildCursor = (this.orbitRebuildCursor + 7) % Math.max(1, lines.length)
+  }
+
+  setPlayback(daysPerSecond: number) {
+    this.playbackRate = daysPerSecond
   }
 
   private applyOrbitVisibility() {
@@ -402,30 +473,6 @@ export class ExplorerScene {
     }
   }
 
-  private updateMoonOrbit() {
-    if (this.moonOrbitDate && Math.abs(this.date.getTime() - this.moonOrbitDate) < DAY_MS / 2) return
-    for (const [id, orbit] of this.satelliteOrbits) {
-      const points: THREE.Vector3[] = []
-      for (let i = 0; i < 128; i++) {
-        const sampleDate = new Date(this.date.getTime() + i / 128 * satellitePeriods[id]! * DAY_MS)
-        points.push(vector(id, sampleDate).sub(vector(parentOf(id), sampleDate)))
-      }
-      orbit.geometry.dispose()
-      orbit.geometry = new THREE.BufferGeometry().setFromPoints(points)
-    }
-    this.moonOrbitDate = this.date.getTime()
-  }
-
-  private updatePlanetOrbits() {
-    if (Math.abs(this.date.getTime() - this.planetOrbitDate) < 30 * DAY_MS) return
-    for (const [id, orbit] of this.planetOrbits) {
-      const points = orbitPathAt(id, this.date).map(p => new THREE.Vector3(p.x, p.y, p.z))
-      orbit.geometry.dispose()
-      orbit.geometry = new THREE.BufferGeometry().setFromPoints(points)
-    }
-    this.planetOrbitDate = this.date.getTime()
-  }
-
   setDate(date: Date) {
     this.date = date
     const dyn = this.selectedDynamicId ? this.dynamicBodies.get(this.selectedDynamicId) : undefined
@@ -437,8 +484,6 @@ export class ExplorerScene {
     }
     this.updateBodyOrientations()
     for (const entry of this.dynamicBodies.values()) this.orientDynamicBody(entry)
-    this.updatePlanetOrbits()
-    this.updateMoonOrbit()
   }
   setOrbits(visible: boolean) { this.showOrbits = visible; this.applyOrbitVisibility() }
   setOrbitFilter(patch: Partial<OrbitFilter>) {
@@ -563,17 +608,18 @@ export class ExplorerScene {
       placeholder.userData.dynamicId = body.id
       this.scene.add(placeholder)
 
-      const orbitDef = catalogBodyOrbitPoints(body, this.date)
-      const pts = orbitDef.points.map(p => new THREE.Vector3(p.x, p.y, p.z))
-      const orbit = new THREE.LineLoop(
-        new THREE.BufferGeometry().setFromPoints(pts),
-        new THREE.LineBasicMaterial({
-          color: body.isMinorMoon ? '#9cd0e6' : '#6fd3d8',
-          transparent: true,
-          opacity: 0.58,
-          depthWrite: false,
-        }),
-      )
+      const satelliteOrbit = body.parentId ? body.satelliteOrbit : undefined
+      const sampler: OrbitSampler = satelliteOrbit
+        ? { point: (date, offset) => keplerianSatelliteOffset(satelliteOrbit, date, offset), range: () => ({ closed: true, lo: -Math.PI, hi: Math.PI }), samples: 192 }
+        : { point: (date, offset) => heliocentricKeplerianPosition(body.elements, date, offset), range: () => ({ closed: true, lo: -Math.PI, hi: Math.PI }), samples: 256 }
+      const orbitLine = new OrbitLine(sampler, new THREE.LineBasicMaterial({
+        color: body.isMinorMoon ? '#9cd0e6' : '#6fd3d8',
+        transparent: true,
+        opacity: 0.58,
+        depthWrite: false,
+      }), true)
+      orbitLine.build(this.date)
+      const orbit = orbitLine.line
       this.scene.add(orbit)
 
       entry = {
@@ -582,6 +628,7 @@ export class ExplorerScene {
         childMesh: null,
         bvh: null,
         orbit,
+        orbitLine,
         pinned: false,
         maxRadiusAu: baseRadiusAu * 1.45,
         archetype: previewArchetype(body),
@@ -653,7 +700,7 @@ export class ExplorerScene {
       entry.childMesh.geometry.dispose()
       ;(entry.childMesh.material as THREE.Material).dispose()
     }
-    entry.orbit.geometry.dispose()
+    entry.orbitLine.dispose()
     ;(entry.orbit.material as THREE.Material).dispose()
   }
 
@@ -716,9 +763,18 @@ export class ExplorerScene {
   }
 
   private tick = (timestamp = performance.now()) => {
+    if (this.contextLost || this.disposed) return
     this.frame = requestAnimationFrame(this.tick)
     const deltaSeconds = this.previousFrameTime === null ? 1 / 60 : Math.min(.1, Math.max(0, (timestamp - this.previousFrameTime) / 1000))
     this.previousFrameTime = timestamp
+    if (this.playbackRate) {
+      // Advance simulated time per rendered frame so motion is as smooth as the display.
+      let next = this.date.getTime() + deltaSeconds * this.playbackRate * DAY_MS
+      const ended = next >= ExplorerScene.PLAYBACK_END
+      if (ended) { next = ExplorerScene.PLAYBACK_END; this.playbackRate = 0 }
+      this.setDate(new Date(next))
+      this.onDateChange?.(this.date, ended)
+    }
     const selectedDyn = this.selectedDynamicId ? this.dynamicBodies.get(this.selectedDynamicId) : undefined
     const target = selectedDyn
       ? (() => { const p = catalogBodyPosition(selectedDyn.body, this.date); return new THREE.Vector3(p.x, p.y, p.z) })()
@@ -731,17 +787,16 @@ export class ExplorerScene {
     for (const entry of this.dynamicBodies.values()) {
       const p = catalogBodyPosition(entry.body, this.date)
       entry.mesh.position.set(p.x, p.y, p.z).sub(this.origin)
-      if (entry.body.parentId) {
-        entry.orbit.position.copy(vector(entry.body.parentId, this.date)).sub(this.origin)
-      } else {
-        entry.orbit.position.copy(this.origin).negate()
-      }
+    }
+    this.updateOrbitLines()
+    for (const entry of this.dynamicBodies.values()) {
+      entry.orbitLine.place(entry.body.parentId && entry.body.satelliteOrbit ? vector(entry.body.parentId, this.date) : null, this.origin)
     }
     for (const [id, lightState] of this.planetaryLights) {
       updatePlanetaryLighting(id, lightState, this.bodies)
     }
     for (const orbit of this.orbits) {
-      orbit.position.copy(orbit.userData.parent ? vector(orbit.userData.parent, this.date) : new THREE.Vector3()).sub(this.origin)
+      (orbit.userData.orbitLine as OrbitLine).place(orbit.userData.parent ? vector(orbit.userData.parent, this.date) : null, this.origin)
     }
     const sunPos = this.bodies.get('sun')!.position
     this.sunLight.position.copy(sunPos)
@@ -1003,6 +1058,8 @@ export class ExplorerScene {
       }
     })
     this.terrainSun.shadow.dispose()
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost)
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored)
     this.renderer.dispose()
     this.renderer.domElement.remove()
   }

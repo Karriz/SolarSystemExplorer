@@ -43,7 +43,7 @@ export const auroraProfiles: Record<AuroraBody, AuroraProfile> = {
     ovalWidthDeg: 3.6,
     lowColor: [0.12, 0.94, 0.44],   // 557.7 nm atomic oxygen emerald-green
     highColor: [0.76, 0.16, 0.38],  // 630.0 nm atomic oxygen crimson-violet
-    intensity: 0.95,
+    intensity: 0.5,
     dayResidual: 0.0,
   },
   jupiter: {
@@ -58,8 +58,8 @@ export const auroraProfiles: Record<AuroraBody, AuroraProfile> = {
     ovalWidthDeg: 3.2,
     lowColor: [0.22, 0.56, 1.00],   // Electric blue-cyan H2/H3+ auroral curtain
     highColor: [0.58, 0.28, 1.00],  // Violet upper auroral tips
-    intensity: 0.85,
-    dayResidual: 0.18,
+    intensity: 0.48,
+    dayResidual: 0.06,
   },
   saturn: {
     id: 'saturn',
@@ -73,8 +73,8 @@ export const auroraProfiles: Record<AuroraBody, AuroraProfile> = {
     ovalWidthDeg: 2.8,
     lowColor: [0.36, 0.44, 1.00],   // Soft blue-violet polar ring around hexagon
     highColor: [0.84, 0.28, 0.72],  // Pink-magenta upper H2 glow
-    intensity: 0.72,
-    dayResidual: 0.10,
+    intensity: 0.42,
+    dayResidual: 0.04,
   },
 }
 
@@ -95,6 +95,7 @@ export class AuroraRenderer {
     uEye: { value: new THREE.Vector3() },
     uSun: { value: new THREE.Vector3(1, 0, 0) },
     uTime: { value: 0 },
+    uFade: { value: 1 },
   }
   private disposed = false
 
@@ -134,6 +135,7 @@ export class AuroraRenderer {
         uniform vec3 uEye;
         uniform vec3 uSun;
         uniform float uTime;
+        uniform float uFade;
         varying vec3 vBodyPoint;
 
         const float R_KM = ${p.equatorialKm.toFixed(2)};
@@ -220,7 +222,8 @@ export class AuroraRenderer {
             float patchMod = 0.45 + 0.55 * (0.5 + 0.5 * sin(lon * 2.0 + 1.4 * cos(lon * 3.0 - drift * 0.6)));
 
             // Night-side emergence (full dusk/night on Earth; permanent faint glow on Jupiter/Saturn)
-            float night = smoothstep(0.16, -0.10, dot(n, uSun));
+            // Curtains only emerge once the sun is below the local horizon at emission height.
+            float night = smoothstep(0.02, -0.16, dot(n, uSun));
             float vis = mix(DAY_RESIDUAL, 1.0, night);
 
             vec3 col = mix(LOW_COL, HIGH_COL, smoothstep(0.18, 0.78, h));
@@ -230,7 +233,15 @@ export class AuroraRenderer {
             accum += col * (band * vProfile * rays * patchMod * vis * INTENSITY * stepScale * nadirBoost * 1.95);
           }
 
+          // Faint emission is washed out against sunlit ground/cloud tops behind it.
+          if (globe.x > 0.0 && globe.y >= globe.x) {
+            vec3 ground = normalize((uEye + rd * globe.x) / vec3(1.0, POLAR, 1.0));
+            float litBackground = smoothstep(-0.10, 0.12, dot(ground, uSun));
+            accum *= 1.0 - litBackground * (1.0 - DAY_RESIDUAL);
+          }
+
           // Softly compress extreme tangential limb peaks while preserving crisp top-down curtains
+          accum *= uFade;
           accum = accum / (vec3(1.0) + accum * 0.45);
           float lum = max(accum.r, max(accum.g, accum.b));
           if (lum < 0.002) discard;
@@ -261,6 +272,11 @@ export class AuroraRenderer {
     this.uniforms.uEye.value.copy(camera.position).sub(this.bodyPos).applyQuaternion(this.inverse).divideScalar(this.radiusAu)
     this.uniforms.uSun.value.copy(sunWorld).sub(this.bodyPos).normalize().applyQuaternion(this.inverse)
     this.uniforms.uTime.value = timeSec % 3600
+    // Dim curtains with distance: full strength up close, ~half from far orbit
+    // where the whole oval collapses into a few saturated pixels.
+    const distR = dist / this.radiusAu
+    const far = THREE.MathUtils.smoothstep(distR, 2.5, 18)
+    this.uniforms.uFade.value = 1 - 0.5 * far
 
     // Use FrontSide when outside the auroral shell so top-down polar views pass hardware
     // depth testing in front of the planet globe; switch to BackSide only when inside the shell.
@@ -268,12 +284,21 @@ export class AuroraRenderer {
     const polarRatio = p.polarKm / p.equatorialKm
     const outerScale = 1 + (p.topAltKm * 1.15) / p.equatorialKm
     const e = this.uniforms.uEye.value
-    const inside = Math.hypot(e.x, e.y / polarRatio, e.z) < outerScale * 1.01
+    const eyeRad = Math.hypot(e.x, e.y / polarRatio, e.z)
+    const inside = eyeRad < outerScale * 1.01
     const wantSide = inside ? THREE.BackSide : THREE.FrontSide
-    if (this.mesh.material.side !== wantSide) {
-      this.mesh.material.side = wantSide
-      this.mesh.material.depthTest = !inside
-    }
+    // Inside the shell the far-side back faces may lie behind the globe even though
+    // emission sits in front of it, so depth testing is dropped and the shader's
+    // analytic globe clip handles occlusion. That smooth ellipsoid can't represent
+    // terrain (and misses entirely once the camera is below its clip radius), so
+    // when the camera is beneath the auroral layer, where no ray can pass through
+    // emission before hitting the ground, keep hardware depth testing so real
+    // terrain/globe geometry occludes the curtains.
+    const eyeAltKm = (eyeRad - 1) * p.equatorialKm
+    const wantDepthTest = !inside || eyeAltKm < p.baseAltKm * 0.7
+    const mat = this.mesh.material
+    if (mat.side !== wantSide) mat.side = wantSide
+    if (mat.depthTest !== wantDepthTest) mat.depthTest = wantDepthTest
   }
 
   dispose() {

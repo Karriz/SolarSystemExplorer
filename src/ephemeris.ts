@@ -330,6 +330,40 @@ function moonOffset(date: Date): Vec3 {
   }
 }
 
+/** Heliocentric orbit point displaced along the orbit by an eccentric (or
+ * hyperbolic) anomaly offset from the body's position at `date`. Offset 0 is
+ * exactly the body's current heliocentric position. */
+export function heliocentricOrbitPoint(id: BodyId, date: Date, anomalyOffsetRad: number): Vec3 {
+  return planetPosition(id, date, anomalyOffsetRad)
+}
+
+/** Anomaly-offset range spanned by a heliocentric orbit line, relative to the
+ * body's current anomaly. Closed ellipses span one revolution; hyperbolic
+ * visitors span the same bounded arc as hyperbolicOrbitPath. */
+export function heliocentricOrbitRange(id: BodyId, date: Date, maxRadiusAu = 50): { closed: boolean; lo: number; hi: number } {
+  const el = heliocentricElements[id]
+  if (!el || el.e <= 1) return { closed: true, lo: -Math.PI, hi: Math.PI }
+  const absA = el.q !== undefined ? el.q / (el.e - 1) : Math.abs(el.a)
+  const cur = heliocentricKeplerianPosition(el, date)
+  const curR = Math.hypot(cur.x, cur.y, cur.z)
+  const plotR = Math.min(95, Math.max(maxRadiusAu, curR * 1.12))
+  const hMax = Math.acosh(Math.max(1.0001, (plotR / absA + 1) / el.e))
+  const meanMotionRad = GAUSS_K_RAD_PER_DAY / (absA * Math.sqrt(absA))
+  const jd = julianDate(date)
+  const mh = el.tpJd !== undefined ? meanMotionRad * (jd - el.tpJd) : el.ma * DEG + meanMotionRad * (jd - (el.epochJd ?? 2451545))
+  const h = solveHyperbolicKepler(mh, el.e)
+  return { closed: false, lo: Math.min(0, -hMax - h), hi: Math.max(0, hMax - h) }
+}
+
+/** Parent-relative scene offset (AU) of a built-in satellite. */
+export function satelliteOffsetAt(id: BodyId, date: Date): Vec3 {
+  if (id === 'moon') return moonOffset(date)
+  if (Object.hasOwn(keplerianSatelliteOrbits, id)) return keplerianSatelliteOffset(keplerianSatelliteOrbits[id as keyof typeof keplerianSatelliteOrbits], date)
+  if (Object.hasOwn(meanSatelliteOrbits, id)) return meanSatelliteOffset(id as keyof typeof meanSatelliteOrbits, date)
+  const p = positionAt(id, date), q = positionAt(parentOf(id), date)
+  return { x: p.x - q.x, y: p.y - q.y, z: p.z - q.z }
+}
+
 export function positionAt(id: BodyId, date: Date): Vec3 {
   if (id === 'sun') return { x: 0, y: 0, z: 0 }
   if (id === 'moon') {

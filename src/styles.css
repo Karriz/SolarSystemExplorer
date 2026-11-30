@@ -33,3 +33,9 @@
 @media(max-width:760px){.view-controls button.orbit-chip{display:none}}
 
 @media(max-height:600px){.app{min-height:0}}
+.context-lost-overlay{position:absolute;inset:0;z-index:40;display:grid;place-items:center;background:rgba(4,12,20,.82);backdrop-filter:blur(8px);padding:24px;text-align:center}
+.context-lost-overlay>div{max-width:340px;padding:20px 22px;border:1px solid rgba(174,216,225,.24);border-radius:10px;background:rgba(11,26,40,.94)}
+.context-lost-overlay strong{display:block;font-size:14px;margin-bottom:8px}
+.context-lost-overlay p{margin:0 0 14px;font-size:12px;color:#9eb9c7;line-height:1.5}
+.context-lost-overlay button{border:1px solid #638c9d;border-radius:5px;background:#173747;color:#d9edf0;padding:7px 14px;font-size:12px}
+.context-lost-overlay button:hover{background:#234f64}
