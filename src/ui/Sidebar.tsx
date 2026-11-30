@@ -1,4 +1,4 @@
-import { useMemo, type CSSProperties } from 'react'
+import { useMemo, useState, type CSSProperties } from 'react'
 import { ChevronDown, ChevronRight, Search, X } from 'lucide-react'
 import { bodiesByCategory } from '../bodyRegistry'
 import { bodyInfo, bodyOrder, type BodyId } from '../ephemeris'
@@ -17,6 +17,13 @@ import {
   type SpaceProbeCatalogIndex,
 } from '../spacecraft/spaceProbes'
 import type { SurfaceMission, SurfaceMissionCatalogIndex } from '../spacecraft/surfaceMissions'
+import {
+  formatLaunchCountdown,
+  isMapVisibleLaunchSite,
+  launchSiteColor,
+  type LaunchCatalogIndex,
+  type LaunchSite,
+} from '../spacecraft/launchSites'
 import type { SatelliteCategoryFilter } from '../spacecraft/SatelliteLayer'
 import { BodyGroup } from './BodyGroup'
 import { radiusLabel } from './format'
@@ -28,6 +35,7 @@ export type SidebarProps = {
   selectedSatellite: EarthSatellite | null
   selectedProbe: SpaceProbe | null
   selectedSurfaceMission: SurfaceMission | null
+  selectedLaunchSite: LaunchSite | null
   pinnedCatalog: CatalogSmallBody[]
   pinnedSatellites: EarthSatellite[]
   pinnedProbes: SpaceProbe[]
@@ -44,9 +52,12 @@ export type SidebarProps = {
   probeState: 'idle' | 'loading' | 'ready' | 'error'
   surfaceMissionIndex: SurfaceMissionCatalogIndex | null
   surfaceMissionState: 'idle' | 'loading' | 'ready' | 'error'
+  launchIndex: LaunchCatalogIndex | null
+  launchState: 'idle' | 'loading' | 'ready' | 'error'
   showSatellites: boolean
   showProbes: boolean
   showSurfaceMissions: boolean
+  showLaunchSites: boolean
   satelliteCategories: SatelliteCategoryFilter
   collapsedParents: Partial<Record<BodyId, boolean>>
   collapsedGroups: Record<string, boolean>
@@ -58,16 +69,19 @@ export type SidebarProps = {
   onEnsureSatellitesLoaded: () => void
   onEnsureProbesLoaded: () => void
   onEnsureSurfaceMissionsLoaded: () => void
+  onEnsureLaunchesLoaded: () => void
   onChoose: (id: BodyId) => void
   onChooseCatalog: (body: CatalogSmallBody) => void
   onChooseSatellite: (sat: EarthSatellite) => void
   onChooseProbe: (probe: SpaceProbe) => void
   onChooseSurfaceMission: (mission: SurfaceMission) => void
+  onChooseLaunchSite: (site: LaunchSite) => void
   onTogglePinCatalog: (body: CatalogSmallBody) => void
   onTogglePinSatellite: (sat: EarthSatellite) => void
   onToggleSatellites: () => void
   onToggleProbes: () => void
   onToggleSurfaceMissions: () => void
+  onToggleLaunchSites: () => void
   onToggleSatelliteCategory: (cat: SatelliteCategory) => void
   onToggleParentMoons: (id: BodyId) => void
   onToggleGroup: (key: string) => void
@@ -81,6 +95,7 @@ export function Sidebar({
   selectedSatellite,
   selectedProbe,
   selectedSurfaceMission,
+  selectedLaunchSite,
   pinnedCatalog,
   pinnedSatellites,
   pinnedProbes,
@@ -97,9 +112,12 @@ export function Sidebar({
   probeState,
   surfaceMissionIndex,
   surfaceMissionState,
+  launchIndex,
+  launchState,
   showSatellites,
   showProbes,
   showSurfaceMissions,
+  showLaunchSites,
   satelliteCategories,
   collapsedParents,
   collapsedGroups,
@@ -111,16 +129,19 @@ export function Sidebar({
   onEnsureSatellitesLoaded,
   onEnsureProbesLoaded,
   onEnsureSurfaceMissionsLoaded,
+  onEnsureLaunchesLoaded,
   onChoose,
   onChooseCatalog,
   onChooseSatellite,
   onChooseProbe,
   onChooseSurfaceMission,
+  onChooseLaunchSite,
   onTogglePinCatalog,
   onTogglePinSatellite,
   onToggleSatellites,
   onToggleProbes,
   onToggleSurfaceMissions,
+  onToggleLaunchSites,
   onToggleSatelliteCategory,
   onToggleParentMoons,
   onToggleGroup,
@@ -159,15 +180,22 @@ export function Sidebar({
     return surfaceMissionIndex.search(query, 8)
   }, [surfaceMissionIndex, query])
 
+  const launchSiteResults = useMemo(() => {
+    if (!launchIndex || !query.trim()) return []
+    return launchIndex.searchSites(query, 6)
+  }, [launchIndex, query])
+
   const catalogResults = useMemo(() => {
     if (!catalogIndex || !query.trim()) return []
     return catalogIndex.search(query, 10)
   }, [catalogIndex, query])
 
+  const [launchTab, setLaunchTab] = useState<'schedule' | 'sites'>('schedule')
   const featuredSatellites = useMemo(() => satelliteIndex?.featured().slice(0, 12) ?? [], [satelliteIndex])
   const satellitesExpanded = !collapsedGroups['earth-satellites']
   const probesExpanded = !collapsedGroups['space-probes']
   const surfaceExpanded = !collapsedGroups['surface-missions']
+  const launchesExpanded = !collapsedGroups['launch-sites']
 
   return (
     <aside className={`sidebar ${open ? 'open' : ''}`}>
@@ -179,15 +207,16 @@ export function Sidebar({
         <Search size={18} />
         <input
           aria-label="Search celestial bodies and spacecraft"
-          placeholder="Search planets, probes, rovers, satellites..."
+          placeholder="Search planets, probes, rovers, launch pads..."
           value={query}
-          onFocus={() => { onSearchOpenChange(true); onEnsureCatalogLoaded(); onEnsureSatellitesLoaded(); onEnsureProbesLoaded(); onEnsureSurfaceMissionsLoaded() }}
-          onChange={e => { onQueryChange(e.target.value); onSearchOpenChange(true); onEnsureCatalogLoaded(); onEnsureSatellitesLoaded(); onEnsureProbesLoaded(); onEnsureSurfaceMissionsLoaded() }}
+          onFocus={() => { onSearchOpenChange(true); onEnsureCatalogLoaded(); onEnsureSatellitesLoaded(); onEnsureProbesLoaded(); onEnsureSurfaceMissionsLoaded(); onEnsureLaunchesLoaded() }}
+          onChange={e => { onQueryChange(e.target.value); onSearchOpenChange(true); onEnsureCatalogLoaded(); onEnsureSatellitesLoaded(); onEnsureProbesLoaded(); onEnsureSurfaceMissionsLoaded(); onEnsureLaunchesLoaded() }}
           onKeyDown={e => {
             if (e.key === 'Enter') {
               if (results[0]) onChoose(results[0])
               else if (probeResults[0]) onChooseProbe(probeResults[0])
               else if (surfaceResults[0]) onChooseSurfaceMission(surfaceResults[0])
+              else if (launchSiteResults[0]) onChooseLaunchSite(launchSiteResults[0])
               else if (satelliteResults[0]) onChooseSatellite(satelliteResults[0])
               else if (minorMoonResults[0]) onChooseCatalog(minorMoonResults[0])
               else if (catalogResults[0]) onChooseCatalog(catalogResults[0])
@@ -218,6 +247,15 @@ export function Sidebar({
               <span className="body-dot" style={{ background: m.color }} />
               {m.name}
               <small>{bodyInfo[m.body].name.toUpperCase()} · {m.siteName}</small>
+            </button>
+          ))}
+          {launchSiteResults.map(site => (
+            <button key={site.id} onClick={() => onChooseLaunchSite(site)}>
+              <span className="body-dot" style={{ background: launchSiteColor(site) }} />
+              {site.name}
+              <small>
+                {site.orbitalClass === 'suborbital' ? 'SUBORBITAL ONLY' : site.orbitalClass === 'inactive' ? 'INACTIVE SITE' : 'ORBITAL SITE'} · {site.country}
+              </small>
             </button>
           ))}
           {satelliteResults.map(sat => (
@@ -338,7 +376,7 @@ export function Sidebar({
             onClick={() => { onEnsureSurfaceMissionsLoaded(); onToggleGroup('surface-missions') }}
           >
             <span>LANDING SITES &amp; ROVERS</span>
-            <span>{surfaceMissionIndex ? surfaceMissionIndex.size : '33'} {surfaceExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}</span>
+            <span>{surfaceMissionIndex ? surfaceMissionIndex.size : '37'} {surfaceExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}</span>
           </button>
           {surfaceExpanded && (
             <div className="satellite-nav-panel">
@@ -365,6 +403,78 @@ export function Sidebar({
                         <small>{bodyInfo[m.body].name.toUpperCase()} · {m.distanceKm ? `${m.distanceKm} km` : m.landedDate.slice(0, 4)}</small>
                       </span>
                       {selectedSurfaceMission?.id === m.id && <span className="row-active-mark" />}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="nav-category">
+          <button
+            className="nav-category-toggle"
+            aria-expanded={launchesExpanded}
+            onClick={() => { onEnsureLaunchesLoaded(); onToggleGroup('launch-sites') }}
+          >
+            <span>LAUNCH SITES &amp; SCHEDULE</span>
+            <span>{launchIndex ? `${launchIndex.launchCount} NEXT` : 'LL2'} {launchesExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}</span>
+          </button>
+          {launchesExpanded && (
+            <div className="satellite-nav-panel">
+              <div className="satellite-nav-controls">
+                <button
+                  className={`orbit-chip ${showLaunchSites ? 'control-on' : ''}`}
+                  onClick={onToggleLaunchSites}
+                >
+                  {showLaunchSites ? 'Pins on' : 'Show pins'}
+                </button>
+                <button
+                  className={`orbit-chip ${launchTab === 'schedule' ? 'control-on' : ''}`}
+                  onClick={() => setLaunchTab('schedule')}
+                >
+                  Timetable
+                </button>
+                <button
+                  className={`orbit-chip ${launchTab === 'sites' ? 'control-on' : ''}`}
+                  onClick={() => setLaunchTab('sites')}
+                >
+                  Spaceports
+                </button>
+              </div>
+              {launchState === 'loading' && <div className="no-results">Loading Launch Library 2 schedule…</div>}
+              {launchState === 'error' && <div className="no-results">Launch schedule unavailable</div>}
+              {launchTab === 'schedule' && launchIndex?.launches.slice(0, 20).map(l => {
+                const site = l.siteId ? launchIndex.bySiteId.get(l.siteId) : undefined
+                return (
+                  <div key={l.id} className="body-group">
+                    <div className="body-row-wrap">
+                      <button
+                        className={`body-row ${site && selectedLaunchSite?.id === site.id ? 'active' : ''}`}
+                        onClick={() => { if (site) onChooseLaunchSite(site) }}
+                      >
+                        <span className="body-icon" style={{ '--body-color': '#38bdf8' } as CSSProperties} />
+                        <span>
+                          {l.name}
+                          <small>{formatLaunchCountdown(l.net)} · {l.status}{l.siteName ? ` · ${l.siteName}` : ''}</small>
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                )
+              })}
+              {launchTab === 'sites' && launchIndex?.sites.filter(isMapVisibleLaunchSite).map(site => (
+                <div key={site.id} className="body-group">
+                  <div className="body-row-wrap">
+                    <button
+                      className={`body-row ${selectedLaunchSite?.id === site.id ? 'active' : ''}`}
+                      onClick={() => onChooseLaunchSite(site)}
+                    >
+                      <span className="body-icon" style={{ '--body-color': launchSiteColor(site) } as CSSProperties} />
+                      <span>
+                        {site.name}
+                        <small>{site.country} · {site.upcomingCount > 0 ? `${site.upcomingCount} upcoming` : `${site.totalLaunches} total`}</small>
+                      </span>
+                      {selectedLaunchSite?.id === site.id && <span className="row-active-mark" />}
                     </button>
                   </div>
                 </div>

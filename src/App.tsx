@@ -35,8 +35,15 @@ import {
   type SurfaceMission,
   type SurfaceMissionCatalogIndex,
 } from './spacecraft/surfaceMissions'
+import {
+  isMapVisibleLaunchSite,
+  launchSiteColor,
+  loadLaunchCatalog,
+  type LaunchCatalogIndex,
+  type LaunchSite,
+} from './spacecraft/launchSites'
 import { Sidebar } from './ui/Sidebar'
-import { BodyInfoCard, CatalogInfoCard, ProbeInfoCard, SatelliteInfoCard, SurfaceMissionInfoCard, type TerrainSettings } from './ui/InfoCard'
+import { BodyInfoCard, CatalogInfoCard, LaunchSiteInfoCard, ProbeInfoCard, SatelliteInfoCard, SurfaceMissionInfoCard, type TerrainSettings } from './ui/InfoCard'
 import { Timeline } from './ui/Timeline'
 
 export default function App() {
@@ -71,6 +78,10 @@ export default function App() {
   const [surfaceMissionState, setSurfaceMissionState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
   const [selectedSurfaceMission, setSelectedSurfaceMission] = useState<SurfaceMission | null>(null)
   const [showSurfaceMissions, setShowSurfaceMissions] = useState(false)
+  const [launchIndex, setLaunchIndex] = useState<LaunchCatalogIndex | null>(null)
+  const [launchState, setLaunchState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
+  const [selectedLaunchSite, setSelectedLaunchSite] = useState<LaunchSite | null>(null)
+  const [showLaunchSites, setShowLaunchSites] = useState(false)
   const [showAllMoons, setShowAllMoons] = useState<Partial<Record<BodyId, boolean>>>({})
   const [showIntroduction, setShowIntroduction] = useState(true)
   const [venusSurfaceView, setVenusSurfaceView] = useState(false)
@@ -82,7 +93,7 @@ export default function App() {
   const [showBelts, setShowBelts] = useState(true)
   const [orbitFilter, setOrbitFilter] = useState<OrbitFilter>({ planets: true, moons: true, smallBodies: false })
   const [collapsedParents, setCollapsedParents] = useState<Partial<Record<BodyId, boolean>>>({})
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({ 'earth-satellites': true, 'space-probes': true, 'surface-missions': true })
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({ 'earth-satellites': true, 'space-probes': true, 'surface-missions': true, 'launch-sites': true })
   const [query, setQuery] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
   const [infoOpen, setInfoOpen] = useState(true)
@@ -142,6 +153,29 @@ export default function App() {
     if (selectedSurfaceMission) byId.set(selectedSurfaceMission.id, selectedSurfaceMission)
     return [...byId.values()]
   }, [showSurfaceMissions, surfaceMissionIndex, selectedSurfaceMission])
+
+  const launchMarkersList = useMemo(() => {
+    const byId = new Map<string, LaunchSite>()
+    if (showLaunchSites && launchIndex) {
+      for (const s of launchIndex.sites) {
+        if (isMapVisibleLaunchSite(s)) byId.set(s.id, s)
+      }
+    }
+    if (selectedLaunchSite) byId.set(selectedLaunchSite.id, selectedLaunchSite)
+    return [...byId.values()]
+  }, [showLaunchSites, launchIndex, selectedLaunchSite])
+
+  function ensureLaunchesLoaded() {
+    if (launchIndex || launchState === 'loading') return
+    setLaunchState('loading')
+    loadLaunchCatalog()
+      .then(index => {
+        setLaunchIndex(index)
+        setLaunchState('ready')
+        sceneRef.current?.setLaunchCatalog(index)
+      })
+      .catch(() => setLaunchState('error'))
+  }
 
   function ensureSurfaceMissionsLoaded() {
     if (surfaceMissionIndex || surfaceMissionState === 'loading') return
@@ -306,6 +340,7 @@ export default function App() {
     setSelectedSatellite(null)
     setSelectedProbe(null)
     setSelectedSurfaceMission(null)
+    setSelectedLaunchSite(null)
     setSelected(id)
     setInfoOpen(true)
     setSearchOpen(false)
@@ -319,6 +354,7 @@ export default function App() {
     setSelectedSatellite(null)
     setSelectedProbe(null)
     setSelectedSurfaceMission(null)
+    setSelectedLaunchSite(null)
     setSelectedCatalog(body)
     setInfoOpen(true)
     setSearchOpen(false)
@@ -333,6 +369,7 @@ export default function App() {
     setSelectedCatalog(null)
     setSelectedProbe(null)
     setSelectedSurfaceMission(null)
+    setSelectedLaunchSite(null)
     setSelectedSatellite(sat)
     setSelected('earth')
     setInfoOpen(true)
@@ -352,6 +389,7 @@ export default function App() {
     setSelectedCatalog(null)
     setSelectedSatellite(null)
     setSelectedSurfaceMission(null)
+    setSelectedLaunchSite(null)
     setSelectedProbe(probe)
     setSelected(probe.centerBody)
     setInfoOpen(true)
@@ -367,6 +405,7 @@ export default function App() {
     setSelectedCatalog(null)
     setSelectedSatellite(null)
     setSelectedProbe(null)
+    setSelectedLaunchSite(null)
     setSelectedSurfaceMission(mission)
     setSelected(mission.body)
     setInfoOpen(true)
@@ -378,6 +417,33 @@ export default function App() {
       sceneRef.current?.setSurfaceMissionsVisible(true)
     }
     sceneRef.current?.focusSurfaceMission(mission)
+  }
+
+  function chooseLaunchSite(site: LaunchSite) {
+    ensureLaunchesLoaded()
+    setShowIntroduction(false)
+    setSelectedCatalog(null)
+    setSelectedSatellite(null)
+    setSelectedProbe(null)
+    setSelectedSurfaceMission(null)
+    setSelectedLaunchSite(site)
+    setSelected('earth')
+    setInfoOpen(true)
+    setSearchOpen(false)
+    setQuery('')
+    setSidebarOpen(false)
+    if (!showLaunchSites) {
+      setShowLaunchSites(true)
+      sceneRef.current?.setLaunchSitesVisible(true)
+    }
+    sceneRef.current?.focusLaunchSite(site)
+  }
+
+  function toggleLaunchSitesVisible() {
+    const next = !showLaunchSites
+    if (next) ensureLaunchesLoaded()
+    setShowLaunchSites(next)
+    sceneRef.current?.setLaunchSitesVisible(next)
   }
 
   function toggleSurfaceMissionsVisible() {
@@ -489,6 +555,7 @@ export default function App() {
     setSelectedSatellite(null)
     setSelectedProbe(null)
     setSelectedSurfaceMission(null)
+    setSelectedLaunchSite(null)
     setSelected('sun')
     if (keepInfoOpen) setInfoOpen(true)
   }
@@ -534,6 +601,7 @@ export default function App() {
         selectedSatellite={selectedSatellite}
         selectedProbe={selectedProbe}
         selectedSurfaceMission={selectedSurfaceMission}
+        selectedLaunchSite={selectedLaunchSite}
         pinnedCatalog={pinnedCatalog}
         pinnedSatellites={pinnedSatellites}
         pinnedProbes={pinnedProbes}
@@ -550,9 +618,12 @@ export default function App() {
         probeState={probeState}
         surfaceMissionIndex={surfaceMissionIndex}
         surfaceMissionState={surfaceMissionState}
+        launchIndex={launchIndex}
+        launchState={launchState}
         showSatellites={showSatellites}
         showProbes={showProbes}
         showSurfaceMissions={showSurfaceMissions}
+        showLaunchSites={showLaunchSites}
         satelliteCategories={satelliteCategories}
         collapsedParents={collapsedParents}
         collapsedGroups={collapsedGroups}
@@ -564,16 +635,19 @@ export default function App() {
         onEnsureSatellitesLoaded={ensureSatellitesLoaded}
         onEnsureProbesLoaded={ensureProbesLoaded}
         onEnsureSurfaceMissionsLoaded={ensureSurfaceMissionsLoaded}
+        onEnsureLaunchesLoaded={ensureLaunchesLoaded}
         onChoose={choose}
         onChooseCatalog={chooseCatalog}
         onChooseSatellite={chooseSatellite}
         onChooseProbe={chooseProbe}
         onChooseSurfaceMission={chooseSurfaceMission}
+        onChooseLaunchSite={chooseLaunchSite}
         onTogglePinCatalog={togglePinCatalog}
         onTogglePinSatellite={togglePinSatellite}
         onToggleSatellites={toggleSatellitesVisible}
         onToggleProbes={toggleProbesVisible}
         onToggleSurfaceMissions={toggleSurfaceMissionsVisible}
+        onToggleLaunchSites={toggleLaunchSitesVisible}
         onToggleSatelliteCategory={toggleSatelliteCategory}
         onToggleParentMoons={id => setCollapsedParents(prev => ({ ...prev, [id]: !prev[id] }))}
         onToggleGroup={key => setCollapsedGroups(prev => ({ ...prev, [key]: !prev[key] }))}
@@ -611,9 +685,15 @@ export default function App() {
             <span className="marker-label">{m.name}</span>
           </button>
         ))}
+        {launchMarkersList.map(site => (
+          <button key={site.id} ref={element => { markerRefs.current[site.id] = element }} className={`marker ${selectedLaunchSite?.id === site.id ? 'selected' : ''}`} onClick={() => chooseLaunchSite(site)} aria-label={`Fly to ${site.name}`}>
+            <span className="marker-point" style={{ '--body-color': launchSiteColor(site) } as CSSProperties} />
+            <span className="marker-label">{site.upcomingCount > 0 ? `${site.name} (${site.upcomingCount})` : site.name}</span>
+          </button>
+        ))}
       </div>
 
-      {!selectedCatalog && !selectedSatellite && !selectedProbe && !selectedSurfaceMission && selected === 'sun' && showIntroduction && (
+      {!selectedCatalog && !selectedSatellite && !selectedProbe && !selectedSurfaceMission && !selectedLaunchSite && selected === 'sun' && showIntroduction && (
         <div className="scene-caption">
           <span className="eyebrow">THE COSMOS, AT YOUR FINGERTIPS</span>
           <h1>Explore our<br /><em>Solar System.</em></h1>
@@ -630,9 +710,20 @@ export default function App() {
         <button title="Toggle active Earth satellites (CelesTrak OMM)" className={`orbit-chip ${showSatellites ? 'control-on' : ''}`} onClick={toggleSatellitesVisible}><span>Satellites</span></button>
         <button title="Toggle active deep-space probes (NASA/JPL Horizons)" className={`orbit-chip ${showProbes ? 'control-on' : ''}`} onClick={toggleProbesVisible}><span>Probes</span></button>
         <button title="Toggle planetary landing sites and rover tracks" className={`orbit-chip ${showSurfaceMissions ? 'control-on' : ''}`} onClick={toggleSurfaceMissionsVisible}><span>Landings</span></button>
+        <button title="Toggle orbital launch sites and upcoming launch schedule (Launch Library 2)" className={`orbit-chip ${showLaunchSites ? 'control-on' : ''}`} onClick={toggleLaunchSitesVisible}><span>Launches</span></button>
       </div>
 
-      {infoOpen && selectedSurfaceMission && (
+      {infoOpen && selectedLaunchSite && (
+        <LaunchSiteInfoCard
+          site={selectedLaunchSite}
+          launches={launchIndex?.launchesForSite(selectedLaunchSite.id) ?? []}
+          generatedAt={launchIndex?.generatedAt ?? ''}
+          onClose={() => setInfoOpen(false)}
+          onFocus={site => sceneRef.current?.focusLaunchSite(site)}
+          onChooseEarth={() => choose('earth')}
+        />
+      )}
+      {infoOpen && !selectedLaunchSite && selectedSurfaceMission && (
         <SurfaceMissionInfoCard
           mission={selectedSurfaceMission}
           onClose={() => setInfoOpen(false)}
@@ -641,7 +732,7 @@ export default function App() {
           onJumpDate={next => { setPlaying(false); updateDate(next) }}
         />
       )}
-      {infoOpen && !selectedSurfaceMission && selectedProbe && (
+      {infoOpen && !selectedLaunchSite && !selectedSurfaceMission && selectedProbe && (
         <ProbeInfoCard
           probe={selectedProbe}
           date={date}
@@ -653,7 +744,7 @@ export default function App() {
           onJumpDate={next => { setPlaying(false); updateDate(next); sceneRef.current?.focusSpaceProbe(selectedProbe) }}
         />
       )}
-      {infoOpen && !selectedSurfaceMission && !selectedProbe && selectedSatellite && (
+      {infoOpen && !selectedLaunchSite && !selectedSurfaceMission && !selectedProbe && selectedSatellite && (
         <SatelliteInfoCard
           satellite={selectedSatellite}
           date={date}
@@ -665,7 +756,7 @@ export default function App() {
           onResetNow={() => { setPlaying(false); updateDate(new Date()) }}
         />
       )}
-      {infoOpen && !selectedSurfaceMission && !selectedProbe && !selectedSatellite && selectedCatalog && (
+      {infoOpen && !selectedLaunchSite && !selectedSurfaceMission && !selectedProbe && !selectedSatellite && selectedCatalog && (
         <CatalogInfoCard
           body={selectedCatalog}
           date={date}
@@ -676,7 +767,7 @@ export default function App() {
           onChooseParent={choose}
         />
       )}
-      {infoOpen && !selectedSurfaceMission && !selectedProbe && !selectedSatellite && !selectedCatalog && (
+      {infoOpen && !selectedLaunchSite && !selectedSurfaceMission && !selectedProbe && !selectedSatellite && !selectedCatalog && (
         <BodyInfoCard
           selected={selected}
           date={date}

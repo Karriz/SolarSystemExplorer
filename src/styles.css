@@ -95,3 +95,43 @@
   letter-spacing: 0.08em;
   color: rgba(148, 163, 184, 0.78);
 }
+
+.launch-timetable {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.launch-row {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.launch-row-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.launch-row small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: rgba(203, 213, 225, 0.72);
+}
+
+.launch-badge {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: #7dd3fc;
+  background: rgba(56, 189, 248, 0.14);
+  padding: 1px 6px;
+  border-radius: 4px;
+}

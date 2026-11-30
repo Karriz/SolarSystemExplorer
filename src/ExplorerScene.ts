@@ -47,8 +47,10 @@ import {
 import { ProbeLayer } from './spacecraft/ProbeLayer'
 import type { SurfaceMission, SurfaceMissionCatalogIndex } from './spacecraft/surfaceMissions'
 import { SurfaceMissionLayer } from './spacecraft/SurfaceMissionLayer'
+import type { LaunchCatalogIndex, LaunchSite } from './spacecraft/launchSites'
+import { LaunchSiteLayer } from './spacecraft/LaunchSiteLayer'
 
-export type ScreenMarker = { id: string; x: number; y: number; visible: boolean; label?: string; color?: string; isCatalog?: boolean; isSatellite?: boolean; isProbe?: boolean; isSurfaceMission?: boolean }
+export type ScreenMarker = { id: string; x: number; y: number; visible: boolean; label?: string; color?: string; isCatalog?: boolean; isSatellite?: boolean; isProbe?: boolean; isSurfaceMission?: boolean; isLaunchSite?: boolean }
 export type OrbitFilter = { planets: boolean; moons: boolean; smallBodies: boolean }
 
 type DynamicSmallBodyEntry = {
@@ -252,6 +254,7 @@ export class ExplorerScene {
   private probeLayer!: ProbeLayer
   private selectedProbe: SpaceProbe | null = null
   private surfaceMissionLayer!: SurfaceMissionLayer
+  private launchSiteLayer!: LaunchSiteLayer
   private dynamicBodies = new Map<string, DynamicSmallBodyEntry>()
   private selectedDynamicId: string | null = null
   private dynamicRegolithTex: THREE.DataTexture | null = null
@@ -371,6 +374,18 @@ export class ExplorerScene {
       const sb = this.smallBodies.get(body)
       if (sb) {
         const r = sb.cameraSurfaceRadius(probeWorld)
+        if (r !== undefined && Number.isFinite(r)) return r
+      }
+      return base
+    })
+    this.launchSiteLayer = new LaunchSiteLayer(this.bodies.get('earth')!, localDir => {
+      const earth = this.bodies.get('earth')!
+      const base = radiusAu('earth')
+      earth.updateMatrixWorld()
+      const probeWorld = localDir.clone().applyQuaternion(earth.quaternion).multiplyScalar(base * 1.02).add(earth.position)
+      const earthRegional = this.regional.get('earth')
+      if (earthRegional) {
+        const r = earthRegional.cameraSurfaceRadius(probeWorld)
         if (r !== undefined && Number.isFinite(r)) return r
       }
       return base
@@ -630,6 +645,12 @@ export class ExplorerScene {
   setSpaceProbePinned(probe: SpaceProbe, pinned: boolean) { this.probeLayer.setPinned(probe, pinned, this.date) }
   setSurfaceMissionCatalog(index: SurfaceMissionCatalogIndex) { this.surfaceMissionLayer.setCatalog(index) }
   setSurfaceMissionsVisible(visible: boolean) { this.surfaceMissionLayer.setEnabled(visible) }
+  setLaunchCatalog(index: LaunchCatalogIndex) { this.launchSiteLayer.setCatalog(index) }
+  setLaunchSitesVisible(visible: boolean) { this.launchSiteLayer.setEnabled(visible) }
+  focusLaunchSite(site: LaunchSite) {
+    this.launchSiteLayer.selectSite(site)
+    this.surfaceLocation('earth', site.lat, site.lon, 25_000)
+  }
   focusSurfaceMission(mission: SurfaceMission) {
     this.surfaceMissionLayer.selectMission(mission)
     const bodyKm = bodyInfo[mission.body].radiusKm
@@ -1299,6 +1320,18 @@ export class ExplorerScene {
         x: sm.x,
         y: sm.y,
         visible: sm.visible,
+      })
+    }
+    const launchMarkers = this.launchSiteLayer.projectMarkers(this.camera, this.selected, width, height)
+    for (const lm of launchMarkers) {
+      markers.push({
+        id: lm.id,
+        label: lm.label,
+        color: lm.color,
+        isLaunchSite: true,
+        x: lm.x,
+        y: lm.y,
+        visible: lm.visible,
       })
     }
     this.onMarkers(markers)

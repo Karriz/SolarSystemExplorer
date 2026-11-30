@@ -149,6 +149,9 @@
     "probes:build-offline": "python3 scripts/build-probes.py --offline",
     "surface-missions:build": "python3 scripts/build-surface-missions.py",
     "surface-missions:build-offline": "python3 scripts/build-surface-missions.py --offline",
+    "launches:build": "python3 scripts/build-launches.py",
+    "launches:build-offline": "python3 scripts/build-launches.py --offline",
+    "spacecraft:refresh": "python3 scripts/build-satellites.py && python3 scripts/build-probes.py && python3 scripts/build-surface-missions.py && python3 scripts/build-launches.py",
     "spacecraft:fetch-models": "python3 scripts/fetch-spacecraft-models.py",
     "comets:fetch": "python3 scripts/fetch-comets.py",
     "comets:build": "sh scripts/terrain-python.sh scripts/build-comets.py"

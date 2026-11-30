@@ -80,10 +80,21 @@
   "surfaceMissions": {
     "file": "surface-missions.json.gz",
     "schema": 1,
-    "count": 33,
-    "generatedAt": "2026-11-30T13:38:54.724090Z",
-    "bytes": 9990,
-    "sha256": "20dd8e5af6e7c1778670144e016a62ed7b123598d2376fd451b75f1bbf91b1d1",
+    "count": 37,
+    "generatedAt": "2026-11-30T15:32:55.701780Z",
+    "bytes": 10467,
+    "sha256": "b564cae8196999984debc064036b95580a23ff1e6ce24d504b05981c4caec972",
     "source": "NASA/JPL MMGIS, LROC/USGS, ESA, JAXA, CNSA, ISRO"
+  },
+  "launches": {
+    "file": "launches.json.gz",
+    "schema": 1,
+    "siteCount": 48,
+    "launchCount": 60,
+    "generatedAt": "2026-11-30T15:44:31.646976Z",
+    "bytes": 10585,
+    "sha256": "6ccd88ac39fa74664cf3a6a9824e76647b09b468b99ff08ff5a7a4bbea819fab",
+    "source": "The Space Devs \u2014 Launch Library 2 (v2.3.0)",
+    "url": "https://thespacedevs.com/llapi"
   }
 }

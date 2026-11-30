@@ -378,6 +378,38 @@ def curated_missions(m20: dict | None, msl: dict | None) -> list[dict]:
             'description': 'First mission in history to return samples (1.935 kg) from the far side of the Moon.',
             'source': 'CNSA / LROC Localization',
         },
+        {
+            'id': 'site:odysseus', 'name': 'Odysseus (IM-1)', 'body': 'moon',
+            'kind': 'lander', 'status': 'historical', 'agency': 'Intuitive Machines / CLPS',
+            'landedDate': '2024-02-22', 'siteName': 'Malapert A (South Polar Region)',
+            'lat': -80.1300, 'lon': 1.4400, 'color': '#38bdf8', 'modelId': '', 'spanMeters': 4.3,
+            'description': 'First commercial spacecraft to achieve a soft landing on the Moon (tipped ~30° on touchdown near Malapert A).',
+            'source': 'LROC NAC Localization',
+        },
+        {
+            'id': 'site:blueghost1', 'name': 'Blue Ghost Mission 1', 'body': 'moon',
+            'kind': 'lander', 'status': 'historical', 'agency': 'Firefly Aerospace / CLPS',
+            'landedDate': '2025-03-02', 'siteName': 'Mare Crisium (Mons Latreille)',
+            'lat': 18.5620, 'lon': 61.8100, 'color': '#60a5fa', 'modelId': '', 'spanMeters': 3.5,
+            'description': 'First fully upright commercial lunar landing, operating 14 Earth days on Mare Crisium and capturing a lunar solar eclipse.',
+            'source': 'LROC NAC Localization',
+        },
+        {
+            'id': 'site:athena', 'name': 'Athena (IM-2)', 'body': 'moon',
+            'kind': 'lander', 'status': 'historical', 'agency': 'Intuitive Machines / CLPS',
+            'landedDate': '2025-03-06', 'siteName': 'Mons Mouton (South Pole)',
+            'lat': -84.7800, 'lon': 29.1300, 'color': '#7dd3fc', 'modelId': '', 'spanMeters': 4.3,
+            'description': 'Touched down on Mons Mouton at 84.8° S — the closest landing to the lunar south pole to date (tipped inside a small crater).',
+            'source': 'Intuitive Machines / LROC',
+        },
+        {
+            'id': 'site:resilience', 'name': 'Resilience (HAKUTO-R M2)', 'body': 'moon',
+            'kind': 'impact', 'status': 'historical', 'agency': 'ispace',
+            'landedDate': '2025-06-05', 'siteName': 'Mare Frigoris',
+            'lat': 60.5000, 'lon': -4.6000, 'color': '#94a3b8', 'modelId': '', 'spanMeters': 2.6,
+            'description': 'Commercial lunar lander carrying the Tenacious micro-rover; impacted Mare Frigoris during final descent.',
+            'source': 'ispace / LROC',
+        },
 
         # --- OTHER WORLDS (TITAN, VENUS, SMALL BODIES) ---
         {

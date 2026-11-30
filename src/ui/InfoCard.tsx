@@ -27,6 +27,12 @@ import {
   SURFACE_MISSION_KIND_LABEL,
   type SurfaceMission,
 } from '../spacecraft/surfaceMissions'
+import {
+  formatLaunchCountdown,
+  launchSiteColor,
+  type LaunchSite,
+  type UpcomingLaunch,
+} from '../spacecraft/launchSites'
 import { smallBodyProfile } from '../smallBodyProfiles'
 import { surfaceTileSources, type TileBody } from '../surfaceTiles'
 import { isTerrainBody } from '../terrain'
@@ -313,6 +319,85 @@ export function SurfaceMissionInfoCard({
         <button onClick={() => onFocus(mission)}><Focus size={16} /> Fly to site</button>
         <button className="quiet" onClick={() => onChooseBody(mission.body)}><ArrowLeft size={15} /> {bodyName}</button>
         <button className="quiet" onClick={() => onJumpDate(new Date(`${mission.landedDate}T12:00:00Z`))}><RotateCcw size={14} /> Landing day</button>
+      </div>
+    </section>
+  )
+}
+
+export type LaunchSiteInfoCardProps = {
+  site: LaunchSite
+  launches: UpcomingLaunch[]
+  generatedAt: string
+  onClose: () => void
+  onFocus: (site: LaunchSite) => void
+  onChooseEarth: () => void
+}
+
+export function LaunchSiteInfoCard({
+  site,
+  launches,
+  generatedAt,
+  onClose,
+  onFocus,
+  onChooseEarth,
+}: LaunchSiteInfoCardProps) {
+  const color = launchSiteColor(site)
+  const snapshotDate = generatedAt ? generatedAt.slice(0, 16).replace('T', ' ') + ' UTC' : ''
+  const classTitle = site.orbitalClass === 'suborbital'
+    ? 'SUBORBITAL LAUNCH SITE'
+    : site.orbitalClass === 'inactive' || !site.active
+      ? 'INACTIVE LAUNCH SITE'
+      : 'ORBITAL LAUNCH SITE'
+
+  return (
+    <section className="info-card">
+      <div className="info-top">
+        <span className="eyebrow">{classTitle} · {site.country.toUpperCase()}</span>
+        <button className="icon-button" aria-label="Close information panel" onClick={onClose}><X size={17} /></button>
+      </div>
+      <div className="info-title">
+        <span className="info-planet" style={{ '--body-color': color } as CSSProperties} />
+        <div>
+          <h2>{site.name}</h2>
+          <span>
+            {site.orbitalClass === 'suborbital'
+              ? 'SUBORBITAL ONLY (HIDDEN FROM MAP)'
+              : site.orbitalClass === 'inactive' || !site.active
+                ? 'INACTIVE / RETIRED (HIDDEN FROM MAP)'
+                : site.upcomingCount > 0
+                  ? `${site.upcomingCount} UPCOMING SCHEDULED`
+                  : 'ACTIVE ORBITAL SPACEPORT'}
+          </span>
+        </div>
+      </div>
+      <div className="info-stat"><span>COORDINATES</span><strong>{formatLatLon(site.lat, site.lon)}</strong></div>
+      <div className="info-stat"><span>TOTAL ORBITAL LAUNCHES</span><strong>{site.totalLaunches.toLocaleString()}</strong></div>
+      {site.pads.length > 0 && (
+        <div className="info-stat"><span>ACTIVE PADS</span><strong>{site.pads.slice(0, 3).join(' · ')}</strong></div>
+      )}
+      {launches.length > 0 && (
+        <div className="launch-timetable">
+          <div className="satellite-subhead">UPCOMING LAUNCHES</div>
+          {launches.slice(0, 5).map(l => (
+            <div key={l.id} className="launch-row">
+              <div className="launch-row-top">
+                <strong>{l.name}</strong>
+                <span className="launch-badge">{formatLaunchCountdown(l.net)}</span>
+              </div>
+              <small>
+                {l.net ? l.net.slice(0, 16).replace('T', ' ') + ' UTC' : 'TBD'} · {l.status}{l.orbit ? ` · ${l.orbit}` : ''}{l.padName ? ` · ${l.padName}` : ''}
+              </small>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="surface-source">
+        Schedule: <a href="https://thespacedevs.com/llapi" target="_blank" rel="noreferrer">The Space Devs Launch Library 2</a>
+        {snapshotDate ? ` (snapshot ${snapshotDate})` : ''}.
+      </div>
+      <div className="info-actions">
+        <button onClick={() => onFocus(site)}><Focus size={16} /> Fly to pad</button>
+        <button className="quiet" onClick={onChooseEarth}><ArrowLeft size={15} /> Earth</button>
       </div>
     </section>
   )
