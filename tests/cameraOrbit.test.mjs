@@ -696,3 +696,23 @@ test('zooming out after tilting all the way to the horizon keeps right-drag tilt
   assert.ok(s.controls.hit(new THREE.Vector2(400, 300)), 'expected ground to be back in view center after tilting down')
   s.controls.dispose()
 })
+
+test('zooming out from a small space probe accelerates smoothly to interplanetary trajectory scale', () => {
+  const probeRadiusAu = (10 / 1000) / 149_597_870.7
+  const s = setup(probeRadiusAu, 5)
+  s.controls.minDistance = probeRadiusAu * 1.5
+  s.controls.setBody({ id: 'voyager-1', center: new THREE.Vector3(), rotation: new THREE.Quaternion(), radius: probeRadiusAu, clearance: probeRadiusAu * 0.5 })
+  // 45 standard 100px scroll notches should reach interplanetary trajectory scale (> 0.05 AU)
+  // without rocketing past the whole Solar System.
+  for (let i = 0; i < 45; i++) wheel(s.element, 100, 400, 300, false)
+  for (let i = 0; i < 180; i++) s.controls.update(1 / 60)
+  const dist = s.camera.position.length()
+  assert.ok(dist > 0.05 && dist < 5, `expected trajectory scale (0.05..5 AU), got ${dist}`)
+  // Once at AU scale, 5 notches should stay well-controlled (< 2.5x).
+  s.camera.position.setLength(1)
+  s.controls.update()
+  for (let i = 0; i < 5; i++) wheel(s.element, 100, 400, 300, false)
+  for (let i = 0; i < 180; i++) s.controls.update(1 / 60)
+  assert.ok(s.camera.position.length() < 2.2, `expected controlled AU zoom (< 2.2 AU), got ${s.camera.position.length()}`)
+  s.controls.dispose()
+})

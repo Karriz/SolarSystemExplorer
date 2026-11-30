@@ -265,14 +265,23 @@ uniform float plShineWrap;
 float plDiscOverlapVisibility(float rSun, float rOcc, float d) {
   if (rSun <= 0.0 || rOcc <= 0.0) return 1.0;
   if (d >= rSun + rOcc) return 1.0;
-  if (d <= abs(rSun - rOcc)) {
-    return rOcc >= rSun ? 0.0 : max(0.0, 1.0 - (rOcc / rSun) * (rOcc / rSun));
+  float R = rOcc / rSun;
+  float D = d / rSun;
+  float diff = D - R;
+  if (diff <= -1.0) return 0.0;
+  if (R < 1.0 && D <= 1.0 - R) return max(0.0, 1.0 - R * R);
+  // Straight-edge chord limit when occluder is >> Sun (exact to < 0.05% for R > 20,
+  // completely eliminates float32 catastrophic cancellation in outer-system eclipses).
+  if (R > 20.0) {
+    float x = clamp(diff, -1.0, 1.0);
+    return clamp((acos(-x) + x * sqrt(max(0.0, 1.0 - x * x))) / 3.14159265359, 0.0, 1.0);
   }
-  float c1 = clamp((d * d + rSun * rSun - rOcc * rOcc) / (2.0 * d * rSun), -1.0, 1.0);
-  float c2 = clamp((d * d + rOcc * rOcc - rSun * rSun) / (2.0 * d * rOcc), -1.0, 1.0);
-  float term = max(0.0, (-d + rSun + rOcc) * (d + rSun - rOcc) * (d - rSun + rOcc) * (d + rSun + rOcc));
-  float overlap = rSun * rSun * acos(c1) + rOcc * rOcc * acos(c2) - 0.5 * sqrt(term);
-  return clamp(1.0 - overlap / (3.14159265359 * rSun * rSun), 0.0, 1.0);
+  float sum = D + R;
+  float c1 = clamp((diff * sum + 1.0) / (2.0 * D), -1.0, 1.0);
+  float c2 = clamp((D * D + R * R - 1.0) / (2.0 * D * R), -1.0, 1.0);
+  float term = max(0.0, (1.0 - diff) * (1.0 + diff) * (sum - 1.0) * (sum + 1.0));
+  float overlap = acos(c1) + R * R * acos(c2) - 0.5 * sqrt(term);
+  return clamp(1.0 - overlap / 3.14159265359, 0.0, 1.0);
 }
 
 vec3 plEclipseFactor(vec3 pointKm) {
@@ -297,7 +306,7 @@ vec3 plEclipseFactor(vec3 pointKm) {
       if (i == 0) tint = max(tint, plUmbraTint);
       continue;
     }
-    float sep = asin(min(1.0, h / dist));
+    float sep = atan(h, t);
     float rOcc = asin(min(1.0, occ.w / dist));
     float occVis = plDiscOverlapVisibility(plSunRadiusRad, rOcc, sep);
     if (i == 0 && plUmbraTint.r > 0.0 && occVis < 1.0) {
@@ -361,6 +370,6 @@ export function configurePlanetaryLighting(material: THREE.Material, state: Plan
       'irradiance += plPlanetshineIrradiance(geometryNormal, vPlanetaryShineView);\n#include <lights_fragment_end>',
     )
   }
-  material.customProgramCacheKey = () => `${key}/planetary-lighting-v2`
+  material.customProgramCacheKey = () => `${key}/planetary-lighting-v3`
   material.needsUpdate = true
 }

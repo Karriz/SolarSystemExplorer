@@ -12,7 +12,7 @@ import {
 } from './kuiperDwarfMaterial'
 import { bodyInfo, bodyOrder, heliocentricOrbitPoint, heliocentricOrbitRange, heliocentricVelocityAt, isHyperbolicBody, julianDate, positionAt, radiusAu, satelliteOffsetAt, satelliteOrder, satelliteParents, satellitePeriods, parentOf, type BodyId } from './ephemeris'
 import { heliocentricKeplerianPosition, keplerianSatelliteOffset } from './ephemeris'
-import { OrbitLine, type OrbitSampler } from './orbitLines'
+import { computeOrbitScope, isOrbitInScope, OrbitLine, type OrbitSampler, type OrbitScope } from './orbitLines'
 import { bodyRegistry } from './bodyRegistry'
 import { textureSources } from './textureSources'
 import { orientationAt } from './orientation'
@@ -659,15 +659,42 @@ export class ExplorerScene {
     this.playbackRate = daysPerSecond
   }
 
-  private applyOrbitVisibility() {
+  private currentOrbitScope(): OrbitScope {
+    const selectedDyn = this.selectedDynamicId ? this.dynamicBodies.get(this.selectedDynamicId) : undefined
+    const focusedCraftOrCatalog = Boolean(this.selectedProbe || this.selectedSatellite || selectedDyn)
+    const craftCenterBody = this.selectedProbe
+      ? this.selectedProbe.centerBody
+      : this.selectedSatellite
+        ? 'earth'
+        : selectedDyn
+          ? (selectedDyn.body.parentId ?? 'sun')
+          : null
+    const radius = isGiantBody(this.selected)
+      ? giantPlanetProfiles[this.selected].equatorialKm / AU_KM
+      : radiusAu(this.selected)
+    return computeOrbitScope({
+      selectedBody: this.selected,
+      selectedParent: satelliteParents[this.selected] ?? null,
+      selectedBodyRadiusAu: radius,
+      camDistAu: this.camera.position.length(),
+      focusedCraftOrCatalog,
+      craftCenterBody,
+    })
+  }
+
+  private applyOrbitVisibility(scope = this.currentOrbitScope()) {
     for (const orbit of this.orbits) {
       const group = orbit.userData.orbitGroup as keyof OrbitFilter | undefined
-      const selectedOrbit = !this.selectedDynamicId && orbit.userData.bodyId === this.selected
-      orbit.visible = this.showOrbits && (selectedOrbit || !group || this.orbitFilter[group])
+      const bodyId = orbit.userData.bodyId as BodyId
+      const parent = orbit.userData.parent as BodyId | undefined
+      const selectedOrbit = !this.selectedDynamicId && !this.selectedSatellite && !this.selectedProbe && bodyId === this.selected
+      const filterMatch = selectedOrbit || !group || this.orbitFilter[group]
+      orbit.visible = this.showOrbits && filterMatch && isOrbitInScope(bodyId, parent, scope)
     }
     for (const [id, entry] of this.dynamicBodies) {
       const isSelected = id === this.selectedDynamicId
-      entry.orbit.visible = this.showOrbits && (isSelected || entry.pinned)
+      const inScope = isSelected || scope.farZoom || (entry.body.parentId !== undefined && (entry.body.parentId === scope.focusBody || entry.body.parentId === scope.systemBody))
+      entry.orbit.visible = this.showOrbits && inScope && (isSelected || entry.pinned)
       const mat = entry.orbit.material as THREE.LineBasicMaterial
       mat.opacity = isSelected ? 0.58 : 0.28
     }
@@ -1129,8 +1156,10 @@ export class ExplorerScene {
       entry.mesh.position.set(p.x, p.y, p.z).sub(this.origin)
     }
     const earthWorldPos = vector('earth', this.date)
+    const orbitScope = this.currentOrbitScope()
+    this.applyOrbitVisibility(orbitScope)
     this.satelliteLayer.update(this.date, earthWorldPos, this.origin, this.camera)
-    this.probeLayer.update(this.date, this.origin)
+    this.probeLayer.update(this.date, this.origin, orbitScope)
     this.updateOrbitLines()
     for (const entry of this.dynamicBodies.values()) {
       entry.orbitLine.place(entry.body.parentId && entry.body.satelliteOrbit ? vector(entry.body.parentId, this.date) : null, this.origin)

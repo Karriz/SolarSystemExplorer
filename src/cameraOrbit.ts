@@ -416,9 +416,20 @@ export class BodyCameraControls {
     const direction = Math.sign(pixels)
     if (this.zoomTarget !== null && direction !== this.zoomDirection) this.zoomTarget = null
     this.zoomDirection = direction
-    const factor = Math.exp(THREE.MathUtils.clamp(pixels * .00064, -.7, .7))
+    const currentHeight = this.zoomTarget ?? this.height()
+    const radiusRatio = currentHeight / Math.max(this.body.radius, 1e-13)
+    // Keep exact calibrated surface precision near a body, accelerate across
+    // the empty-space gap around tiny spacecraft/small bodies, then taper back
+    // down at interplanetary (AU) scales so framing trajectories stays controllable.
+    const farDecades = Math.max(0, Math.log10(Math.max(1, radiusRatio / 4)))
+    const rawBoost = 1 + Math.min(9.5, farDecades * 2.4)
+    const auTaper = THREE.MathUtils.smoothstep(currentHeight, 0.02, 0.4)
+    const boost = THREE.MathUtils.lerp(rawBoost, Math.min(rawBoost, 1.8), auTaper)
+    const rate = 0.00064 * boost
+    const maxStep = 0.7 * Math.min(3.5, boost)
+    const factor = Math.exp(THREE.MathUtils.clamp(pixels * rate, -maxStep, maxStep))
     const clearance = this.clearance()
-    this.zoomTarget = THREE.MathUtils.clamp((this.zoomTarget ?? this.height()) * factor,
+    this.zoomTarget = THREE.MathUtils.clamp(currentHeight * factor,
       clearance, Math.max(clearance, this.maxDistance - this.surfaceRadius(this.camera.position)))
     const point = new THREE.Vector2(event.clientX, event.clientY)
     // A wheel step starting over sky stays radial while it animates, even

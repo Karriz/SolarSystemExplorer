@@ -104,3 +104,104 @@ export class OrbitLine {
     this.line.geometry.dispose()
   }
 }
+
+export type OrbitScope = {
+  /** Primary body currently being viewed (or center body of focused satellite/probe). */
+  focusBody: string
+  /** Optional parent planet when viewing a moon from mid-range (parent moon system). */
+  systemBody: string | null
+  /** True when zoomed far enough out to view the wider Solar System. */
+  farZoom: boolean
+  /** True when focused on a non-body object (probe, satellite, or catalog small body). */
+  focusedCraftOrCatalog: boolean
+}
+
+/**
+ * Determine which orbital tracks should be visible based on what the camera is
+ * currently viewing and how far away it is zoomed.
+ *
+ * - Close to a planet/moon/craft: show only tracks around the viewed body.
+ * - Mid-zoom around a moon: also show its parent planet's moon system.
+ * - Zoomed very far away (interplanetary scale, or Solar System overview): show all orbits.
+ */
+export function computeOrbitScope(params: {
+  selectedBody: string
+  selectedParent: string | null
+  selectedBodyRadiusAu: number
+  camDistAu: number
+  focusedCraftOrCatalog: boolean
+  craftCenterBody?: string | null
+}): OrbitScope {
+  const {
+    selectedBody,
+    selectedParent,
+    selectedBodyRadiusAu,
+    camDistAu,
+    focusedCraftOrCatalog,
+    craftCenterBody,
+  } = params
+
+  const focusBody = focusedCraftOrCatalog && craftCenterBody ? craftCenterBody : selectedBody
+
+  // Solar System overview on the Sun: show full system except when zoomed into the corona.
+  if (!focusedCraftOrCatalog && focusBody === 'sun') {
+    return {
+      focusBody: 'sun',
+      systemBody: null,
+      farZoom: camDistAu >= 0.04,
+      focusedCraftOrCatalog: false,
+    }
+  }
+
+  // Far-zoom threshold: interplanetary scale well outside the body's local system.
+  const farThresholdAu = Math.max(0.35, selectedBodyRadiusAu * 1200)
+  const farZoom = camDistAu >= farThresholdAu
+
+  // When viewing a moon and pulling back past ~15 moon radii, reveal the parent planet's system.
+  const systemBody =
+    !focusedCraftOrCatalog && selectedParent && camDistAu >= selectedBodyRadiusAu * 15
+      ? selectedParent
+      : null
+
+  return {
+    focusBody,
+    systemBody,
+    farZoom,
+    focusedCraftOrCatalog,
+  }
+}
+
+/** Whether a built-in body/moon orbit belongs in the active camera scope. */
+export function isOrbitInScope(
+  orbitBodyId: string,
+  orbitParentId: string | undefined,
+  scope: OrbitScope,
+): boolean {
+  if (scope.farZoom) return true
+  if (scope.focusedCraftOrCatalog) {
+    // When focused on a heliocentric probe/asteroid up close, hide unrelated planet tracks.
+    if (scope.focusBody === 'sun') return false
+    // When focused on an Earth satellite or Mars/Jupiter orbiter, show only its host system.
+    return orbitBodyId === scope.focusBody || orbitParentId === scope.focusBody
+  }
+  if (orbitBodyId === scope.focusBody || orbitParentId === scope.focusBody) return true
+  if (scope.systemBody && (orbitBodyId === scope.systemBody || orbitParentId === scope.systemBody)) return true
+  return false
+}
+
+/** Whether a deep-space probe's trajectory belongs in the active camera scope. */
+export function isProbeInOrbitScope(
+  probeCenterBody: string,
+  isSelected: boolean,
+  isPinned: boolean,
+  scope: OrbitScope,
+): boolean {
+  if (isSelected) return true
+  if (scope.farZoom) return true
+  if (scope.focusedCraftOrCatalog && scope.focusBody === 'sun') {
+    return isPinned
+  }
+  if (probeCenterBody === scope.focusBody) return true
+  if (scope.systemBody && probeCenterBody === scope.systemBody) return true
+  return false
+}

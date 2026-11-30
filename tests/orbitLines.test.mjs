@@ -9,7 +9,7 @@ import {
   satelliteOffsetAt,
   satellitePeriods,
 } from '../src/ephemeris.ts'
-import { denseOrbitOffsets, OrbitLine } from '../src/orbitLines.ts'
+import { computeOrbitScope, denseOrbitOffsets, isOrbitInScope, isProbeInOrbitScope, OrbitLine } from '../src/orbitLines.ts'
 
 const DAY_MS = 86_400_000
 
@@ -74,4 +74,84 @@ test('OrbitLine lands its anchor vertex exactly on the focused body in float32 f
   assert.ok(moonOrbit.line.position.length() < 1e-14, 'Enceladus orbit line should align to sub-millimeter precision')
   moonOrbit.dispose()
   mat.dispose()
+})
+
+test('orbit scope restricts tracks to viewed body locally and reveals wider system when zoomed far out', () => {
+  // Close to Earth: Earth + Moon orbits show, Mars/Jupiter/heliocentric probes hide.
+  const earthClose = computeOrbitScope({
+    selectedBody: 'earth',
+    selectedParent: null,
+    selectedBodyRadiusAu: 4.26e-5,
+    camDistAu: 0.002,
+    focusedCraftOrCatalog: false,
+  })
+  assert.equal(earthClose.farZoom, false)
+  assert.equal(isOrbitInScope('earth', undefined, earthClose), true)
+  assert.equal(isOrbitInScope('moon', 'earth', earthClose), true)
+  assert.equal(isOrbitInScope('mars', undefined, earthClose), false)
+  assert.equal(isOrbitInScope('io', 'jupiter', earthClose), false)
+  assert.equal(isProbeInOrbitScope('earth', false, false, earthClose), true)
+  assert.equal(isProbeInOrbitScope('sun', false, false, earthClose), false)
+  assert.equal(isProbeInOrbitScope('mars', false, false, earthClose), false)
+
+  // Zoomed very far out from Earth (>= 0.35 AU): wider Solar System orbits & probes appear.
+  const earthFar = computeOrbitScope({
+    selectedBody: 'earth',
+    selectedParent: null,
+    selectedBodyRadiusAu: 4.26e-5,
+    camDistAu: 0.6,
+    focusedCraftOrCatalog: false,
+  })
+  assert.equal(earthFar.farZoom, true)
+  assert.equal(isOrbitInScope('mars', undefined, earthFar), true)
+  assert.equal(isProbeInOrbitScope('sun', false, false, earthFar), true)
+
+  // Viewing Europa: close-up shows only Europa; mid-zoom reveals Jupiter's system; far zoom reveals Solar System.
+  const europaR = 1.04e-5
+  const europaClose = computeOrbitScope({
+    selectedBody: 'europa',
+    selectedParent: 'jupiter',
+    selectedBodyRadiusAu: europaR,
+    camDistAu: europaR * 5,
+    focusedCraftOrCatalog: false,
+  })
+  assert.equal(isOrbitInScope('europa', 'jupiter', europaClose), true)
+  assert.equal(isOrbitInScope('io', 'jupiter', europaClose), false)
+  assert.equal(isProbeInOrbitScope('jupiter', false, false, europaClose), false)
+
+  const europaSystem = computeOrbitScope({
+    selectedBody: 'europa',
+    selectedParent: 'jupiter',
+    selectedBodyRadiusAu: europaR,
+    camDistAu: europaR * 40,
+    focusedCraftOrCatalog: false,
+  })
+  assert.equal(isOrbitInScope('io', 'jupiter', europaSystem), true)
+  assert.equal(isProbeInOrbitScope('jupiter', false, false, europaSystem), true)
+  assert.equal(isOrbitInScope('saturn', undefined, europaSystem), false)
+
+  // Focused heliocentric probe (e.g. Voyager) close up: only the selected probe shows, not planet tracks.
+  const probeClose = computeOrbitScope({
+    selectedBody: 'sun',
+    selectedParent: null,
+    selectedBodyRadiusAu: 0.00465,
+    camDistAu: 0.0001,
+    focusedCraftOrCatalog: true,
+    craftCenterBody: 'sun',
+  })
+  assert.equal(isOrbitInScope('earth', undefined, probeClose), false)
+  assert.equal(isProbeInOrbitScope('sun', true, false, probeClose), true)
+  assert.equal(isProbeInOrbitScope('sun', false, false, probeClose), false)
+
+  // Solar System overview on Sun: all orbits & probes show.
+  const overview = computeOrbitScope({
+    selectedBody: 'sun',
+    selectedParent: null,
+    selectedBodyRadiusAu: 0.00465,
+    camDistAu: 20,
+    focusedCraftOrCatalog: false,
+  })
+  assert.equal(overview.farZoom, true)
+  assert.equal(isOrbitInScope('neptune', undefined, overview), true)
+  assert.equal(isProbeInOrbitScope('sun', false, false, overview), true)
 })

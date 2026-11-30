@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { julianDate, positionAt, type BodyId } from '../ephemeris.ts'
+import { isProbeInOrbitScope, type OrbitScope } from '../orbitLines.ts'
 import {
   AU_KM,
   interpolateProbeOffset,
@@ -339,7 +340,7 @@ export class ProbeLayer {
     return new THREE.Vector3(p.x, p.y, p.z)
   }
 
-  update(date: Date, sceneOrigin: THREE.Vector3) {
+  update(date: Date, sceneOrigin: THREE.Vector3, orbitScope?: OrbitScope) {
     if (!this.index) return
     const jd = julianDate(date)
 
@@ -362,7 +363,10 @@ export class ProbeLayer {
       const probe = entry.probe
       const inSpan = jd >= probe.startJd && jd <= probe.endJd
       const isSelected = id === this.selectedId
-      const visible = this.showOrbits && inSpan && (isSelected || entry.pinned || this.enabled)
+      const inScope = orbitScope
+        ? isProbeInOrbitScope(probe.centerBody, isSelected, entry.pinned, orbitScope)
+        : true
+      const visible = this.showOrbits && inSpan && inScope && (isSelected || entry.pinned || this.enabled)
       entry.pastLine.visible = visible
       entry.futureLine.visible = visible
       if (!visible) continue
