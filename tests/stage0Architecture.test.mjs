@@ -143,10 +143,10 @@ test('universal elliptical Kepler solver and inclined satellite orbit helper sta
 })
 
 test('unified body registry organizes categories and parent-moon relationships consistently', () => {
-  assert.equal(bodyDescriptors.length, 66)
+  assert.equal(bodyDescriptors.length, 73)
   assert.equal(bodiesByCategory('star').length, 1)
   assert.equal(bodiesByCategory('planet').length, 8)
-  assert.equal(bodiesByCategory('dwarf-planet').length, 2)
+  assert.equal(bodiesByCategory('dwarf-planet').length, 9)
   assert.equal(bodiesByCategory('asteroid').length, 15)
   assert.equal(bodiesByCategory('comet').length, 11)
   assert.equal(bodiesByCategory('moon').length, 29)

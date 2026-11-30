@@ -2,7 +2,7 @@ import { VectorTile } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
 
 // Numeric material IDs, not display colors. Unknown preserves the global base.
-export const EARTH_CLASS = { unknown: 0, forest: 1, grass: 2, crop: 3, sand: 4, rock: 5, snow: 6, urban: 7, wetland: 8, ocean: 9, lake: 10 } as const
+export const EARTH_CLASS = { unknown: 0, forest: 1, grass: 2, crop: 3, sand: 4, rock: 5, snow: 6, urban: 7, wetland: 8, ocean: 9, lake: 10, road: 11 } as const
 export const MASK_SIZE = 256
 export const MASK_GUTTER = 4
 export const MASK_WIDTH = MASK_SIZE + MASK_GUTTER * 2
@@ -19,7 +19,7 @@ const materials = [
   [.50, .39, .22, 1, .18, .98], [.21, .20, .18, 1, 1, .86],
   [.75, .80, .82, 1, .12, .89], [.20, .19, .17, 1, .12, .92],
   [.06, .12, .07, 1, .12, .97], [.008, .045, .075, 1, 0, .24],
-  [.008, .045, .075, 1, 0, .24],
+  [.008, .045, .075, 1, 0, .24], [.075, .078, .082, 1, .06, .78],
 ]
 const srgbByte = (v: number) => Math.round(255 * (v <= .0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - .055))
 
@@ -124,6 +124,33 @@ export function rasterizeRings(rings: MaskPoint[][], extent: number, paint: (ind
   }
 }
 
+/** Rasterize a polyline with a half-width in pixels onto a square buffer. */
+export function rasterizePolyline(lines: MaskPoint[][], extent: number, halfWidthPx: number,
+  paint: (index: number) => void, size = MASK_SIZE, gutter = MASK_GUTTER) {
+  const scale = size / extent, width = size + gutter * 2, r = Math.max(0.5, halfWidthPx), r2 = r * r
+  for (const line of lines) for (let i = 0; i + 1 < line.length; i++) {
+    const ax = line[i].x * scale + gutter, ay = line[i].y * scale + gutter
+    const bx = line[i + 1].x * scale + gutter, by = line[i + 1].y * scale + gutter
+    const minX = Math.max(0, Math.floor(Math.min(ax, bx) - r)), maxX = Math.min(width - 1, Math.ceil(Math.max(ax, bx) + r))
+    const minY = Math.max(0, Math.floor(Math.min(ay, by) - r)), maxY = Math.min(width - 1, Math.ceil(Math.max(ay, by) + r))
+    if (minX > maxX || minY > maxY) continue
+    const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy
+    for (let y = minY; y <= maxY; y++) {
+      const py = y + 0.5
+      for (let x = minX; x <= maxX; x++) {
+        const px = x + 0.5
+        const t = len2 > 1e-8 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2)) : 0
+        const cx = ax + dx * t - px, cy = ay + dy * t - py
+        if (cx * cx + cy * cy <= r2) paint(y * width + x)
+      }
+    }
+  }
+}
+
+const RASTER_ROAD_WIDTH_METERS: Record<string, number> = {
+  motorway: 16, trunk: 13, primary: 11, secondary: 9, tertiary: 7, rail: 6,
+}
+
 export type EarthVectorTile = { buffer: ArrayBuffer; address: { z: number; x: number; y: number } }
 export function decodeEarthMask(buffer: ArrayBuffer, address: { z: number; x: number; y: number }): EarthMask {
   return decodeEarthSurface([{ buffer, address }], address, earthMaskSize(address.z))
@@ -175,6 +202,36 @@ export function decodeEarthSurface(tiles: EarthVectorTile[], target: { z: number
         rasterizeRings(rings, feature.extent, index => { fine[index] = id }, fineSize, MASK_GUTTER * aa)
       }
       }
+  }
+  // Rasterize major road/rail networks into the supersampled appearance buffer
+  // so highways and bridges read cleanly from mid-altitude with zero extra draw calls.
+  counts.transportation = 0
+  if (target.z >= 10) {
+    const tileMeters = 40_075_016.686 / (2 ** target.z)
+    const metersPerFinePx = tileMeters / fineSize
+    for (const { tile, address } of decoded) {
+      const layer = tile.layers.transportation
+      counts.transportation += layer?.length ?? 0
+      for (let i = 0; i < (layer?.length ?? 0); i++) {
+        const feature = layer.feature(i)
+        if (feature.type !== 2 || feature.properties.brunnel === 'tunnel') continue
+        const cls = String(feature.properties.class ?? '')
+        const widthMeters = RASTER_ROAD_WIDTH_METERS[cls]
+        if (!widthMeters) continue
+        const isBridge = feature.properties.brunnel === 'bridge'
+        const rampScale = feature.properties.ramp === 1 ? 0.65 : 1
+        const halfPx = Math.max(0.65, (widthMeters * rampScale * 0.5) / metersPerFinePx)
+        const original = feature.loadGeometry(), factor = 2 ** (target.z - address.z)
+        const lines = original.map(line => line.map(p => ({
+          x: (p.x / feature.extent * factor + address.x * factor - target.x) * feature.extent,
+          y: (p.y / feature.extent * factor + address.y * factor - target.y) * feature.extent,
+        })))
+        rasterizePolyline(lines, feature.extent, halfPx, index => {
+          const prev = fine[index]
+          if (isBridge || (prev !== EARTH_CLASS.ocean && prev !== EARTH_CLASS.lake)) fine[index] = EARTH_CLASS.road
+        }, fineSize, MASK_GUTTER * aa)
+      }
+    }
   }
   // Lines have no observed width. Record availability without fabricating a river polygon.
   counts.waterway = decoded.reduce((sum, d) => sum + (d.tile.layers.waterway?.length ?? 0), 0)

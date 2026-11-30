@@ -54,6 +54,13 @@ export type BodyId =
   | 'arrokoth'
   | 'pluto'
   | 'charon'
+  | 'eris'
+  | 'haumea'
+  | 'makemake'
+  | 'gonggong'
+  | 'quaoar'
+  | 'orcus'
+  | 'sedna'
   | 'halley'
   | 'encke'
   | 'churyumov'
@@ -405,6 +412,41 @@ export const bodyDescriptors: readonly BodyDescriptor[] = [
     radiusKm: 606, color: '#a8a29e', prominent: true,
     description: 'Pluto’s mutually tidally locked binary companion, scarred by deep tectonic canyons and the dark reddish Mordor Macula polar cap.',
     terrain: { radius: 606000, scale: 1, frame: 'IAU_CHARON / New Horizons 2017', allow129: true },
+  },
+  {
+    id: 'eris', name: 'Eris', kind: 'DWARF PLANET', category: 'dwarf-planet',
+    radiusKm: 1163, color: '#d8dde2', prominent: true,
+    description: 'A massive scattered-disc dwarf planet coated in bright nitrogen and methane ice, orbiting out to 98 AU.',
+  },
+  {
+    id: 'haumea', name: 'Haumea', kind: 'DWARF PLANET', category: 'dwarf-planet',
+    radiusKm: 780, color: '#cfd4d8', prominent: true,
+    description: 'A fast-spinning, elongated Kuiper Belt dwarf planet with a crystalline water-ice surface and ring system.',
+  },
+  {
+    id: 'makemake', name: 'Makemake', kind: 'DWARF PLANET', category: 'dwarf-planet',
+    radiusKm: 715, color: '#c99c80', prominent: true,
+    description: 'A bright reddish Kuiper Belt dwarf planet covered in frozen methane and ethane.',
+  },
+  {
+    id: 'gonggong', name: 'Gonggong', kind: 'DWARF PLANET', category: 'dwarf-planet',
+    radiusKm: 615, color: '#a85e4c', prominent: true,
+    description: 'A deep-red scattered-disc dwarf planet in a 3:10 resonance with Neptune, reaching 101 AU at aphelion.',
+  },
+  {
+    id: 'quaoar', name: 'Quaoar', kind: 'DWARF PLANET', category: 'dwarf-planet',
+    radiusKm: 545, color: '#a87b69', prominent: true,
+    description: 'A classical Kuiper Belt dwarf planet with crystalline water ice, methane traces, and wide outer rings.',
+  },
+  {
+    id: 'orcus', name: 'Orcus', kind: 'DWARF PLANET', category: 'dwarf-planet',
+    radiusKm: 455, color: '#9aa2a8', prominent: true,
+    description: 'A water-ice plutino in a 2:3 resonance with Neptune, orbiting nearly opposite Pluto.',
+  },
+  {
+    id: 'sedna', name: 'Sedna', kind: 'DWARF PLANET', category: 'dwarf-planet',
+    radiusKm: 498, color: '#b45946', prominent: true,
+    description: 'A reddish detached trans-Neptunian dwarf planet on an extreme orbit stretching from 76 AU to over 930 AU.',
   },
   {
     id: 'halley', name: '1P/Halley', kind: 'HALLEY-TYPE COMET', category: 'comet',

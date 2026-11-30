@@ -6,11 +6,16 @@ const METERS_PER_AU = 149_597_870_700
  * fitting a short view frustum clips previously visible shadows on pitch-up. */
 export function fitTerrainShadow(light: THREE.DirectionalLight, camera: THREE.PerspectiveCamera,
   ground: THREE.Vector3, sunlight: THREE.Vector3, altitudeMeters: number,
-  bodyCenter = new THREE.Vector3(), bodyRadius = ground.distanceTo(bodyCenter)) {
+  bodyCenter = new THREE.Vector3(), bodyRadius = ground.distanceTo(bodyCenter),
+  maxReachMeters?: number) {
   const altitude = Math.max(0, altitudeMeters) / METERS_PER_AU
   // Include the local horizon even at the clearance floor, plus nearby crater
-  // walls that rise above it. The 30 km floor keeps close crater views covered.
-  const reach = Math.max(30000 / METERS_PER_AU, Math.sqrt(altitude * (2 * bodyRadius + altitude)))
+  // walls that rise above it. The 30 km floor keeps close crater views covered;
+  // Earth close-up views can pass a tighter maxReachMeters for crisp building/tree shadows.
+  const horizon = Math.sqrt(altitude * (2 * bodyRadius + altitude))
+  const reach = maxReachMeters !== undefined
+    ? Math.max(1200 / METERS_PER_AU, Math.min(maxReachMeters / METERS_PER_AU, horizon))
+    : Math.max(30000 / METERS_PER_AU, horizon)
   // The supported Earth/Moon terrain envelope includes 4x relief. Allow for
   // curvature below the tangent plane as coverage grows with altitude.
   const relief = 50000 / METERS_PER_AU
@@ -56,7 +61,8 @@ export function fitTerrainShadow(light: THREE.DirectionalLight, camera: THREE.Pe
   shadow.near = 1 / METERS_PER_AU; shadow.far = lightZ - Math.min(...zs) + margin
   shadow.updateProjectionMatrix()
   light.shadow.bias = -.25 / ((shadow.far - shadow.near) * METERS_PER_AU)
-  light.shadow.normalBias = .5 / METERS_PER_AU
+  const texelMeters = Math.max(texelX, texelY) * METERS_PER_AU
+  light.shadow.normalBias = (maxReachMeters !== undefined ? Math.max(0.65, texelMeters * 0.65) : 0.5) / METERS_PER_AU
   return { points, reach }
 }
 

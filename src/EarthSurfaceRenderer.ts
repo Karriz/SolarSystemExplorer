@@ -3,6 +3,7 @@ import { RegionalTerrainLayer } from './RegionalTerrainLayer.ts'
 import { earthPilotSources } from './RegionalTerrainSource.ts'
 import { PlanetColorTexture, disposeColorTexture } from './PlanetColorTexture.ts'
 import { EarthVectorSource, type EarthMaskRequest } from './EarthVectorSource.ts'
+import { EarthFeatureLayer, type VisibleEarthTile } from './EarthFeatureLayer.ts'
 import { configureEarthSurfaceMaterial, EARTH_DETAIL_PROFILE, earthMaskBinding, earthMaskTransform, type EarthMaskBinding } from './earthSurfaceMaterial.ts'
 import { EARTH_CLASS, MASK_GUTTER, MASK_WIDTH } from './earthSurfaceData.ts'
 import { loadSurfaceDetail } from './surfaceAssets.ts'
@@ -28,6 +29,7 @@ export class EarthSurfaceRenderer {
   readonly terrain: RegionalTerrainLayer
   readonly color = new PlanetColorTexture('earth', earthRenderProfile)
   readonly vectors = new EarthVectorSource()
+  readonly features: EarthFeatureLayer
   private placeholder = new THREE.DataTexture(new Uint8Array([0]), 1, 1, THREE.RedFormat)
   readonly materialState = {
     global: { value: this.placeholder as THREE.Texture },
@@ -72,6 +74,7 @@ export class EarthSurfaceRenderer {
     // Shared clipping/depth contract; appearance masks do not alter depth programs.
     configureEarthSurfaceMaterial(body.customDepthMaterial, state, this.materialState, 149_597_870_700, true)
     this.terrain = new RegionalTerrainLayer(body, 'earth', state, this)
+    this.features = new EarthFeatureLayer(this.terrain.group, this.vectors, this.materialState, atmosphericLighting, planetaryLighting)
     earthPilotSources().forEach(source => this.terrain.addSource(source))
   }
 
@@ -179,7 +182,15 @@ export class EarthSurfaceRenderer {
     if (this.planetaryLighting) this.materialState.sunDir.value.copy(this.planetaryLighting.plSunDir.value)
     this.body.updateWorldMatrix(true, false)
     this.shade.camera.value.copy(this.body.worldToLocal(camera.position.clone()))
-    if (!selected) { this.lakeHeights.clear(); this.lakeAttempts.clear(); this.maskPlan = [] }
+    if (!selected) { this.lakeHeights.clear(); this.lakeAttempts.clear(); this.maskPlan = []; this.features.clear() }
+  }
+  setFeaturesEnabled(enabled: boolean) { this.features.setEnabled(enabled) }
+  featuresEnabled() { return this.features.isEnabled() }
+  updateFeatures(tiles: VisibleEarthTile[], altitudeMeters: number, now: number, selected: boolean) {
+    this.features.update(tiles, altitudeMeters, now, selected)
+  }
+  sampleRoofHeight(lat: number, lon: number) {
+    return this.features.sampleRoofHeight(lat, lon)
   }
   configurePatch(material: THREE.Material, origin: THREE.Vector3, camera: { value: THREE.Vector3 }, binding: EarthMaskBinding) {
     const shade = configureEarthSurfaceMaterial(material, this.state, this.materialState, 6371000, false, origin, camera, binding)
@@ -217,14 +228,18 @@ export class EarthSurfaceRenderer {
   }
   geometryVersion(address: TileAddress) {
     const entry = this.vectors.entry(address)
-    const waters = entry?.mask?.waters
-    if (!waters?.length) return `${entry?.version ?? 0}/`
+    if (!entry?.mask || (entry.sourceZoom ?? entry.address.z) < Math.min(address.z, 14)) return 'coarse/'
+    const waters = entry.mask.waters
     let lakeSig = ''
-    for (const water of waters) {
-      const h = this.lakeHeights.get(water.key)
-      if (h !== undefined) lakeSig += `${water.key}:${Math.round(h)},`
+    if (waters?.length) {
+      for (const water of waters) {
+        const h = this.lakeHeights.get(water.key)
+        if (h !== undefined) lakeSig += `${water.key}:${Math.round(h)},`
+      }
     }
-    return `${entry?.version ?? 0}/${lakeSig}`
+    // Key on source tile zoom + lake elevations rather than mask pixel size so
+    // upgrading a texture mask (256 -> 512 -> 1024) never rebuilds terrain or 3D features.
+    return `${entry.address.z}/${entry.sourceZoom ?? entry.address.z}/${lakeSig}`
   }
   waterHeights(address: TileAddress, bounds: TileBounds, size: number, heights: Float32Array) {
     const entry = this.vectors.entry(address)
@@ -265,13 +280,13 @@ export class EarthSurfaceRenderer {
       cloudGpuBytes: Math.ceil(cloudPixels * 4 * 4 / 3), cloudDecodedBytes: cloudPixels * 4 }
     return { color: this.colorMode, water: this.materialState.globalReady.value > 0 ? 'mapped overview' : this.globalError ? 'unavailable' : 'loading',
     clouds: this.cloudTexture ? 'Blue Marble global mosaic' : 'clear-air fallback',
-    vectors: this.vectors.metrics(), lakeLevels: this.lakeHeights.size,
+    vectors: this.vectors.metrics(), features: this.features.metrics(), lakeLevels: this.lakeHeights.size,
     assets, estimatedGlobalBytes: Object.values(assets).reduce((sum, bytes) => sum + bytes, 0),
     detail: this.state.detailMapReady.value > 0, classification: 'OpenFreeMap local polygons; unclassified global land' }
   }
   dispose() {
     if (this.disposed) return
-    this.disposed = true; this.controller.abort(); this.vectors.dispose(); this.terrain.dispose()
+    this.disposed = true; this.controller.abort(); this.features.dispose(); this.vectors.dispose(); this.terrain.dispose()
     this.body.geometry = this.overviewGeometry
     this.closeGeometry?.dispose(); this.closeGeometry = undefined
     if (this.material.map === this.color.texture) this.material.map = null

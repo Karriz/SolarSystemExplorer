@@ -88,7 +88,10 @@ export class PlanetSurfaceRenderer {
   }
 
   private async loadColor(gen: number) {
-    for (const mode of ['compact', 'original'] as const) {
+    const profile: SolidSurfaceProfile = planetRenderProfiles[this.id]
+    const modes: readonly ('compact' | 'original')[] = profile.fallbackColor || this.id === 'moon' || this.id === 'mars' || this.id === 'mercury'
+      ? ['compact', 'original'] : ['compact']
+    for (const mode of modes) {
       try {
         const texture = await this.color.load(mode)
         if (!texture || this.disposed || this.generation !== gen) {

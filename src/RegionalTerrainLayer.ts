@@ -14,7 +14,7 @@ import { geoDirection, tileKey, type RegionalSource, type TerrainPatch } from '.
 import type { TileAddress } from './surfaceTiles.ts'
 
 type Node = { address: TileAddress; source: RegionalSource; sphere: THREE.Sphere; box?: THREE.Box3; origin: THREE.Vector3; mesh?: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
-  heights?: Float32Array; inherited?: boolean; gradients?: Float32Array; pendingMesh?: boolean; edge?: TerrainEdge; surface?: EarthMaskBinding; surfaceVersion?: string; request?: AbortController; meshBytes?: number; bytes: number; used: number; retry: number }
+  heights?: Float32Array; displayHeights?: Float32Array; inherited?: boolean; gradients?: Float32Array; pendingMesh?: boolean; edge?: TerrainEdge; surface?: EarthMaskBinding; surfaceVersion?: string; request?: AbortController; meshBytes?: number; bytes: number; used: number; retry: number }
 export type RegionalMetrics = { ready: boolean; visible: number; cached: number; memoryBytes: number; transferBytes: number;
   requests: number; failed: number; inherited: number; decodeMs: number; buildMs: number; triangles: number; sources: string[]; grids: Record<string, number>; maxLevel: number; triangleBudget: number; residentMeshes: number; surface?: ReturnType<EarthSurfaceRenderer['metrics']> }
 
@@ -125,6 +125,7 @@ export class RegionalTerrainLayer {
     const size = this.gridSize(node)
     const measured = heightGrid(node.heights!, node.source.sampleSize ?? 65, size)
     const heights = this.earthSurface?.waterHeights(node.address, bounds, size, measured) ?? measured
+    node.displayHeights = heights
     node.surfaceVersion = this.earthSurface?.geometryVersion(node.address)
     const geometry = terrainGeometry(bounds, heights, size, this.radiusMeters, this.radiusMeters, this.exaggeration, node.origin)
     if (this.bodyId === 'earth') geometry.setAttribute('earthColorUv', earthColorUvs(bounds, size, node.address))
@@ -244,7 +245,17 @@ export class RegionalTerrainLayer {
       return focal * error * this.exaggeration / this.radiusMeters / distance
     }
     const viewDirection = camera.getWorldDirection(new THREE.Vector3()).applyQuaternion(this.body.getWorldQuaternion(new THREE.Quaternion()).invert())
-    const viewed = new THREE.Ray(local, viewDirection).intersectSphere(new THREE.Sphere(new THREE.Vector3(), 1), new THREE.Vector3()) ?? local.clone().normalize()
+    const nadir = local.clone().normalize()
+    const rawViewed = new THREE.Ray(local, viewDirection).intersectSphere(new THREE.Sphere(new THREE.Vector3(), 1), new THREE.Vector3()) ?? nadir
+    // When close to the surface, clamp the root-selection anchor within ~25 km of
+    // the camera's nadir so tilting toward the horizon never shifts zoom-8 roots
+    // off the ground directly around the user.
+    const viewed = rawViewed.clone().normalize()
+    if (local.length() < 1.01) {
+      const maxArc = 25_000 / this.radiusMeters
+      const angle = nadir.angleTo(viewed)
+      if (angle > maxArc) viewed.copy(nadir).lerp(viewed, maxArc / angle).normalize()
+    }
     const viewLon = THREE.MathUtils.radToDeg(Math.atan2(-viewed.z, viewed.x)), viewLat = THREE.MathUtils.radToDeg(Math.asin(viewed.y / viewed.length()))
     const roots = this.sources.flatMap(source => (source.roots?.(viewLon, viewLat) ?? [source.root]).map(address => this.node(source, address))).filter(node => score(node) > 0)
     const leaves = roots.map(node => ({ node, score: score(node) }))
@@ -253,9 +264,12 @@ export class RegionalTerrainLayer {
     roots.forEach(want)
     const refining = new Set<string>()
     while (leaves.length + 3 <= 32) {
-      leaves.sort((a, b) => b.score - a.score)
+      // Favor already-refined close tiles so horizon tiles entering the frustum
+      // during a tilt or orbit cannot steal the leaf/triangle budget and cause LOD popping.
+      leaves.sort((a, b) => (b.score * (this.refined.has(this.key(b.node.source, b.node.address)) ? 1.8 : 1))
+        - (a.score * (this.refined.has(this.key(a.node.source, a.node.address)) ? 1.8 : 1)))
       const triangles = leaves.reduce((sum, item) => sum + meshTriangles(this.gridSize(item.node)), 0)
-      const next = leaves.find(item => item.score > (this.refined.has(this.key(item.node.source, item.node.address)) ? 1.5 : 2.5)
+      const next = leaves.find(item => item.score > (this.refined.has(this.key(item.node.source, item.node.address)) ? 1.15 : 2.5)
         && item.node.address.z < item.node.source.maxZoom
         && triangles - meshTriangles(this.gridSize(item.node)) + 4 * meshTriangles(item.node.source.sampleSize === 129 ? earthMeshSize(item.node.address.z + 1) : 65) <= REGIONAL_TRIANGLE_BUDGET)
       if (!next) break
@@ -323,6 +337,23 @@ export class RegionalTerrainLayer {
       }
     }
     if (moreRebuilds) this.lastUpdate = -Infinity
+    if (this.earthSurface) {
+      const altitudeMeters = Math.max(0, (local.length() - 1) * this.radiusMeters)
+      this.earthSurface.updateFeatures(
+        visible.filter(n => n.displayHeights).map(n => ({
+          address: n.address,
+          bounds: n.source.bounds(n.address),
+          origin: n.origin,
+          heights: n.displayHeights!,
+          heightSize: this.gridSize(n),
+          surfaceVersion: n.surfaceVersion ?? '',
+          exaggeration: this.exaggeration,
+        })),
+        altitudeMeters,
+        now,
+        selected,
+      )
+    }
     const signature = this.fallbackSignature() + '/' + visible.map(n => this.key(n.source, n.address) + '/' + n.surfaceVersion).sort().join('|')
     if (signature !== this.edgeSignature) {
       const started = performance.now()
@@ -449,7 +480,10 @@ export class RegionalTerrainLayer {
     if (!candidates[0].edge) return
     this.group.updateWorldMatrix(true, true)
     const picker = new THREE.Raycaster(center.clone().addScaledVector(direction, this.radius * 2), direction.negate())
-    return firstTerrainSurfaceHit(picker, [candidates[0].mesh!])?.point.distanceTo(center)
+    const hitDist = firstTerrainSurfaceHit(picker, [candidates[0].mesh!])?.point.distanceTo(center)
+    if (hitDist === undefined) return
+    const roofMeters = this.earthSurface?.sampleRoofHeight(lat, lon) ?? 0
+    return hitDist + (roofMeters * this.exaggeration) / 149_597_870_700
   }
   /** Sample original measured grids, before water placement or exaggeration. */
   sampleMeasuredHeight(lat: number, lon: number): number {
@@ -476,7 +510,7 @@ export class RegionalTerrainLayer {
   }
   private release(node: Node) {
     node.mesh?.removeFromParent(); node.mesh?.customDepthMaterial?.dispose(); node.mesh?.geometry.dispose(); node.mesh?.material.dispose()
-    node.mesh = undefined; node.heights = undefined; node.gradients = undefined; node.pendingMesh = false; node.edge = undefined; node.meshBytes = 0; this.bytes -= node.bytes; node.bytes = 0
+    node.mesh = undefined; node.heights = undefined; node.displayHeights = undefined; node.gradients = undefined; node.pendingMesh = false; node.edge = undefined; node.meshBytes = 0; this.bytes -= node.bytes; node.bytes = 0
   }
   dispose() {
     if (this.disposed) return

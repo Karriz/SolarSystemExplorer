@@ -42,30 +42,31 @@ export function BodyGroup({
   return (
     <div className="body-group">
       <div className="body-row-wrap">
-        <button className={`body-row ${isSelected ? 'active' : ''}`} onClick={() => onChoose(id)}>
+        <button type="button" className={`body-row ${isSelected ? 'active' : ''}`} onClick={() => onChoose(id)}>
           <span className={`body-icon icon-${id}`} style={{ '--body-color': descriptor.color } as CSSProperties} />
-          <span>{descriptor.name}<small>{id === 'sun' ? 'STAR' : descriptor.kind}</small></span>
+          <span>{descriptor.name}<small>{id === 'sun' ? 'Star' : descriptor.kind}</small></span>
           {isSelected && <span className="row-active-mark" />}
         </button>
         {moons.length > 0 && (
           <button
+            type="button"
             className="moon-toggle"
             aria-expanded={!collapsed}
             aria-label={`${collapsed ? 'Show' : 'Hide'} ${descriptor.name} moons (${moons.length})`}
-            title={`${collapsed ? 'Show' : 'Hide'} ${moons.length} moon${moons.length === 1 ? '' : 's'}`}
+            title={`${collapsed ? 'Show' : 'Hide'} moons`}
             onClick={() => onToggleMoons(id)}
           >
             <span>{moons.length}</span>
-            {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+            {collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
           </button>
         )}
       </div>
       {!collapsed && moons.map(moon => {
         const moonSelected = !selectedCatalog && selected === moon.id
         return (
-          <button key={moon.id} className={`body-row ${moonSelected ? 'active' : ''} moon-row`} onClick={() => onChoose(moon.id)}>
+          <button key={moon.id} type="button" className={`body-row ${moonSelected ? 'active' : ''} moon-row`} onClick={() => onChoose(moon.id)}>
             <span className={`body-icon icon-${moon.id}`} style={{ '--body-color': moon.color } as CSSProperties} />
-            <span>{moon.name}<small>{descriptor.name.toUpperCase()}’S MOON</small></span>
+            <span>{moon.name}<small>{radiusLabel(moon.radiusKm)}</small></span>
             {moonSelected && <span className="row-active-mark" />}
           </button>
         )
@@ -73,21 +74,23 @@ export function BodyGroup({
       {!collapsed && minorCount > 0 && (
         <>
           <button
+            type="button"
             className="moon-show-all"
             aria-expanded={showAllMoons}
             onClick={() => onToggleShowAllMoons(id)}
           >
-            {showAllMoons ? `Hide ${minorCount} minor moons` : `Show all (+${minorCount} moons)`}
+            {showAllMoons ? 'Hide minor moons' : `+${minorCount} minor`}
           </button>
-          {showAllMoons && minorMoonState === 'loading' && <div className="moon-show-all-note">Loading JPL satellite catalog…</div>}
+          {showAllMoons && minorMoonState === 'loading' && <div className="moon-show-all-note">Loading…</div>}
           {showAllMoons && minorList.map(moon => (
             <button
               key={moon.id}
+              type="button"
               className={`body-row ${selectedCatalog?.id === moon.id ? 'active' : ''} moon-row minor-moon-row`}
               onClick={() => onChooseCatalog(moon)}
             >
               <span className="body-icon minor-moon-icon" style={{ '--body-color': moon.color } as CSSProperties} />
-              <span>{moon.label}<small>{radiusLabel(moon.radiusKm)} · {moon.provisional ? 'PROVISIONAL' : 'MINOR MOON'}</small></span>
+              <span>{moon.label}<small>{radiusLabel(moon.radiusKm)}{moon.provisional ? ' · Provisional' : ''}</small></span>
               {selectedCatalog?.id === moon.id && <span className="row-active-mark" />}
             </button>
           ))}

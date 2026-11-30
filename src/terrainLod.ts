@@ -2,7 +2,7 @@
  * Coarse ancestors stay small; the selector also caps the visible triangle sum. */
 export const REGIONAL_TRIANGLE_BUDGET = 400_000
 export const EARTH_HEIGHT_SIZE = 129
-export function earthMeshSize(zoom: number) { return zoom >= 14 ? 129 : zoom >= 11 ? 65 : 33 }
+export function earthMeshSize(zoom: number) { return zoom >= 15 ? 129 : zoom >= 11 ? 65 : 33 }
 export function meshTriangles(size: number) { return 2 * (size - 1) ** 2 + 8 * (size - 1) }
 export function inheritHeightGrid(heights: Float32Array, size: number,
   parent: { west: number; east: number; north: number; south: number },

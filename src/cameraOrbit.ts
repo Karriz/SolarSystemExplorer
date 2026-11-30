@@ -9,7 +9,7 @@ const ZOOM_RESPONSE_SECONDS = .14
 export class BodyCameraControls {
   readonly target: THREE.Vector3
   minDistance: number
-  maxDistance = 85
+  maxDistance = 1500
   enabled = true
   close = false
   private camera: THREE.PerspectiveCamera

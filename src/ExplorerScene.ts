@@ -1,13 +1,22 @@
 import * as THREE from 'three'
 import { rayEllipsoidInterval } from './atmosphereMath'
 import { giantBodies, giantPlanetProfiles, giantBoundaryRadius, isGiantBody, AU_KM } from './giantPlanetProfiles'
+import {
+  applyKuiperEllipsoid,
+  createKuiperDwarfMaterial,
+  createKuiperDwarfRing,
+  isKuiperDwarf,
+  kuiperDwarfMaxRadiusAu,
+  kuiperDwarfProfiles,
+  kuiperDwarfSurfaceRadiusAu,
+} from './kuiperDwarfMaterial'
 import { bodyInfo, bodyOrder, heliocentricOrbitPoint, heliocentricOrbitRange, heliocentricVelocityAt, isHyperbolicBody, julianDate, positionAt, radiusAu, satelliteOffsetAt, satelliteOrder, satelliteParents, satellitePeriods, parentOf, type BodyId } from './ephemeris'
 import { heliocentricKeplerianPosition, keplerianSatelliteOffset } from './ephemeris'
 import { OrbitLine, type OrbitSampler } from './orbitLines'
 import { bodyRegistry } from './bodyRegistry'
 import { textureSources } from './textureSources'
 import { orientationAt } from './orientation'
-import { constrainCamera, SURFACE_CLEARANCE, surfaceClearanceFor } from './cameraSafety'
+import { constrainCamera, EARTH_SURFACE_CLEARANCE, SURFACE_CLEARANCE, surfaceClearanceFor } from './cameraSafety'
 import { createCameraOrbit, type BodyCameraControls } from './cameraOrbit'
 import { GlobeTerrainLayer, type TerrainStatus } from './GlobeTerrainLayer'
 import { CubeTerrainLayer } from './CubeTerrainLayer'
@@ -51,7 +60,7 @@ import type { LaunchCatalogIndex, LaunchSite } from './spacecraft/launchSites'
 import { LaunchSiteLayer } from './spacecraft/LaunchSiteLayer'
 
 export type ScreenMarker = { id: string; x: number; y: number; visible: boolean; label?: string; color?: string; isCatalog?: boolean; isSatellite?: boolean; isProbe?: boolean; isSurfaceMission?: boolean; isLaunchSite?: boolean }
-export type OrbitFilter = { planets: boolean; moons: boolean; smallBodies: boolean }
+export type OrbitFilter = { planets: boolean; dwarfPlanets: boolean; moons: boolean; smallBodies: boolean }
 
 type DynamicSmallBodyEntry = {
   body: CatalogSmallBody
@@ -127,7 +136,7 @@ export class ExplorerScene {
   selected: BodyId = 'sun'
   date = new Date()
   showOrbits = true
-  private orbitFilter: OrbitFilter = { planets: true, moons: true, smallBodies: false }
+  private orbitFilter: OrbitFilter = { planets: true, dwarfPlanets: true, moons: true, smallBodies: false }
   onMarkers: (markers: ScreenMarker[]) => void
   private frame = 0
   private previousFrameTime: number | null = null
@@ -141,6 +150,8 @@ export class ExplorerScene {
   private orbitRebuildCursor = 0
   /** Simulated days per real second while time plays inside the render loop (0 = paused). */
   private playbackRate = 0
+  /** Earliest playable instant (JPL approximate elements start in 1800). */
+  static readonly PLAYBACK_START = Date.UTC(1800, 0, 1, 0, 0, 0)
   /** Latest playable instant (JPL approximate elements end in 2050). */
   static readonly PLAYBACK_END = Date.UTC(2049, 11, 31, 23, 59, 59)
   /** Called every frame time advances during playback; `ended` when the data range end stops it. */
@@ -267,6 +278,8 @@ export class ExplorerScene {
   private surfaces = new Map<BodyId, SurfaceState>()
   private regional = new Map<'earth' | 'moon', RegionalTerrainLayer>()
   private pilotMetricsKey = ''
+  private lastPilotMetricsAt = -Infinity
+  private earthShadowReach = 30000
   private onPilotStatus?: (body: 'earth' | 'moon', metrics: RegionalMetrics) => void
   private pilotAltitude: { direction: THREE.Vector3; altitude: number; until: number } | null = null
   private lastAltitudeMeters = 0
@@ -292,9 +305,16 @@ export class ExplorerScene {
         : dyn.maxRadiusAu
     }
     return this.giantRadius(this.selected, position)
+      ?? this.kuiperDwarfRadius(this.selected, position)
       ?? this.smallBodies.get(this.selected)?.cameraSurfaceRadius(position)
       ?? this.regional.get(this.selected as 'earth' | 'moon')?.cameraSurfaceRadius(position)
       ?? this.terrain.get(this.selected as TerrainBody)?.cameraSurfaceRadius(position) ?? radiusAu(this.selected)
+  }
+  private kuiperDwarfRadius(id: BodyId, position: THREE.Vector3) {
+    if (!isKuiperDwarf(id)) return undefined
+    const body = this.bodies.get(id)!
+    const local = position.clone().sub(body.position).applyQuaternion(body.quaternion.clone().invert())
+    return kuiperDwarfSurfaceRadiusAu(id, local) ?? undefined
   }
   private giantRadius(id: BodyId, position: THREE.Vector3) {
     if (!isGiantBody(id)) return undefined
@@ -460,10 +480,19 @@ export class ExplorerScene {
         }
         geometry.computeBoundingSphere(); geometry.computeBoundingBox()
       }
+      const kdProfile = isKuiperDwarf(id) ? kuiperDwarfProfiles[id] : undefined
+      if (kdProfile?.axesKm) {
+        applyKuiperEllipsoid(geometry, kdProfile.axesKm)
+      }
       const material = id === 'sun' || isGiantBody(id)
         ? new THREE.MeshBasicMaterial({ color: '#ffda87' })
-        : new THREE.MeshStandardMaterial({ map: makeTexture(id), roughness: 1, metalness: 0 })
+        : kdProfile
+          ? createKuiperDwarfMaterial(kdProfile.id)
+          : new THREE.MeshStandardMaterial({ map: makeTexture(id), roughness: 1, metalness: 0 })
       const mesh = new THREE.Mesh(geometry, material)
+      if (kdProfile?.ring) {
+        mesh.add(createKuiperDwarfRing(kdProfile.ring))
+      }
       mesh.castShadow = id !== 'earth'
       mesh.receiveShadow = id !== 'earth'
       mesh.userData.bodyId = id
@@ -524,11 +553,13 @@ export class ExplorerScene {
   private createOrbits() {
     const heliocentricBodies = bodyOrder.filter(id => id !== 'sun' && !satelliteParents[id])
     for (const id of heliocentricBodies) {
-      const isPlanet = bodyRegistry[id].category === 'planet'
+      const cat = bodyRegistry[id].category
+      const isPlanet = cat === 'planet'
+      const isDwarf = cat === 'dwarf-planet'
       const isProminent = Boolean(bodyRegistry[id].prominent)
       const hyperbolic = isHyperbolicBody(id)
-      const color = id === 'earth' ? '#6b9fc2' : hyperbolic ? '#8ea8ff' : isPlanet ? '#668092' : '#7b8794'
-      const opacity = id === 'earth' ? .37 : hyperbolic ? .28 : isPlanet ? .21 : isProminent ? .24 : .13
+      const color = id === 'earth' ? '#6b9fc2' : hyperbolic ? '#8ea8ff' : isPlanet ? '#668092' : isDwarf ? '#7b92a4' : '#7b8794'
+      const opacity = id === 'earth' ? .37 : hyperbolic ? .28 : isPlanet ? .21 : isDwarf ? .22 : isProminent ? .24 : .13
       const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity, depthWrite: false })
       const sampler: OrbitSampler = {
         point: (date, offset) => heliocentricOrbitPoint(id, date, offset),
@@ -536,7 +567,8 @@ export class ExplorerScene {
         samples: 256,
       }
       const orbit = new OrbitLine(sampler, mat, !hyperbolic)
-      this.addOrbitLine(orbit, { bodyId: id, orbitGroup: isPlanet ? 'planets' : 'smallBodies' })
+      const orbitGroup: keyof OrbitFilter = isPlanet ? 'planets' : isDwarf ? 'dwarfPlanets' : 'smallBodies'
+      this.addOrbitLine(orbit, { bodyId: id, orbitGroup })
     }
     for (const id of satelliteOrder) {
       const periodMs = satellitePeriods[id]! * DAY_MS
@@ -766,6 +798,7 @@ export class ExplorerScene {
   private terrainShadows = true
   private bodyTerrainShadows = new Map<BodyId, boolean>()
   setTerrainShadows(enabled: boolean, body?: BodyId) { if (body) this.bodyTerrainShadows.set(body, enabled); else this.terrainShadows = enabled }
+  setEarthFeaturesEnabled(enabled: boolean) { this.earthSurface?.setFeaturesEnabled(enabled) }
   setHighResHillshade(enabled: boolean) { this.planetSurfaces.forEach(surface => { surface.hillshade.enabled.value = enabled ? 1 : 0 }) }
   setSurfaceDetail(enabled: boolean) { this.earthSurface.state.detail.value = enabled ? 1 : 0; this.planetSurfaces.forEach(surface => { surface.state.detail.value = enabled ? 1 : 0 }) }
   pilot(id: string, altitude?: number) {
@@ -947,7 +980,9 @@ export class ExplorerScene {
     this.pruneUnpinnedDynamicBodies()
     const focusRadius = isGiantBody(id)
       ? (giantPlanetProfiles[id].equatorialKm + 20) / AU_KM
-      : this.smallBodies.get(id)?.maxRadiusAu ?? radiusAu(id)
+      : (isKuiperDwarf(id) ? kuiperDwarfMaxRadiusAu(id) : null)
+        ?? this.smallBodies.get(id)?.maxRadiusAu
+        ?? radiusAu(id)
     this.recenterControls(focusRadius)
     this.selected = id
     this.applyOrbitVisibility()
@@ -961,7 +996,7 @@ export class ExplorerScene {
       if (tangent.lengthSq() < 1e-6) tangent.set(0, 1, 0)
       this.focusDirection = tangent.normalize().multiplyScalar(Math.sqrt(1 - .3 * .3)).addScaledVector(towardSun, .3)
     }
-    const r = this.smallBodies.get(id)?.maxRadiusAu ?? radiusAu(id)
+    const r = (isKuiperDwarf(id) ? kuiperDwarfMaxRadiusAu(id) : null) ?? this.smallBodies.get(id)?.maxRadiusAu ?? radiusAu(id)
     this.focusDistance = id === 'sun' ? .05 : this.smallBodies.has(id) ? r * 5.2 : satelliteParents[id] ? r * 7 : r * 9
   }
 
@@ -1011,8 +1046,11 @@ export class ExplorerScene {
     if (this.playbackRate) {
       // Advance simulated time per rendered frame so motion is as smooth as the display.
       let next = this.date.getTime() + deltaSeconds * this.playbackRate * DAY_MS
-      const ended = next >= ExplorerScene.PLAYBACK_END
-      if (ended) { next = ExplorerScene.PLAYBACK_END; this.playbackRate = 0 }
+      const hitEnd = this.playbackRate > 0 && next >= ExplorerScene.PLAYBACK_END
+      const hitStart = this.playbackRate < 0 && next <= ExplorerScene.PLAYBACK_START
+      const ended = hitEnd || hitStart
+      if (hitEnd) { next = ExplorerScene.PLAYBACK_END; this.playbackRate = 0 }
+      else if (hitStart) { next = ExplorerScene.PLAYBACK_START; this.playbackRate = 0 }
       this.setDate(new Date(next))
       this.onDateChange?.(this.date, ended)
     }
@@ -1130,16 +1168,18 @@ export class ExplorerScene {
       const baseRadius = radiusAu(id)
       const sb = this.smallBodies.get(id)
       const checkRadius = sb ? sb.maxRadiusAu : baseRadius
+      const clearance = id === 'earth' ? EARTH_SURFACE_CLEARANCE : surfaceClearanceFor(baseRadius)
       // Distant bodies never need per-frame terrain surface sampling or raycasts.
       if ((selectedDyn || id !== this.selected) && center.distanceToSquared(this.camera.position) > (checkRadius * 5) ** 2) {
-        return { center, radius: checkRadius, clearance: surfaceClearanceFor(baseRadius) }
+        return { center, radius: checkRadius, clearance }
       }
       const radius = this.giantRadius(id, this.camera.position)
+        ?? this.kuiperDwarfRadius(id, this.camera.position)
         ?? sb?.cameraSurfaceRadius(this.camera.position)
         ?? this.regional.get(id as 'earth' | 'moon')?.cameraSurfaceRadius(this.camera.position)
         ?? this.terrain.get(id as TerrainBody)?.cameraSurfaceRadius(this.camera.position)
         ?? baseRadius
-      return { center, radius, clearance: surfaceClearanceFor(baseRadius) }
+      return { center, radius, clearance }
     })
     let selectedSurface = collisionSurfaces[bodyOrder.indexOf(this.selected)]
     for (const entry of this.dynamicBodies.values()) {
@@ -1194,8 +1234,11 @@ export class ExplorerScene {
       near = Math.max(planetSafeNear, Math.min(craftNear, Math.max(1e-10, celestialAltitude * 0.1)))
     }
     if (ringNear !== null) near = Math.min(near, ringNear)
-    if (Math.abs(near - this.camera.near) > this.camera.near * .01) {
+    const camDist = this.camera.position.length()
+    const far = camDist > 5 ? Math.max(400, camDist * 4 + 1400) : 250
+    if (Math.abs(near - this.camera.near) > this.camera.near * .01 || Math.abs(far - this.camera.far) > this.camera.far * .01) {
       this.camera.near = near
+      this.camera.far = far
       this.camera.updateProjectionMatrix()
     }
     this.sky.syncCamera(this.camera)
@@ -1236,15 +1279,28 @@ export class ExplorerScene {
       const ground = this.hitGround(new THREE.Ray(this.camera.position.clone(), inward))
         ?? this.camera.position.clone().addScaledVector(inward, Math.max(100, this.lastAltitudeMeters) / 149_597_870_700)
       const sunlight = this.sunLight.position.clone().sub(selectedBody.position).normalize()
+      let maxReach: number | undefined
+      if (this.selected === 'earth' && this.lastAltitudeMeters < 12000) {
+        // Quantize Earth close-up shadow reach to discrete steps with hysteresis
+        // so moving the camera does not continuously rescale shadow texels and flicker walls.
+        const desired = Math.max(2000, this.lastAltitudeMeters * 3.5)
+        if (desired > this.earthShadowReach * 1.25 || desired < this.earthShadowReach * 0.55) {
+          this.earthShadowReach = desired <= 2500 ? 2500 : desired <= 5000 ? 5000 : desired <= 10000 ? 10000 : 20000
+        }
+        maxReach = this.earthShadowReach
+      }
       fitTerrainShadow(this.terrainSun, this.camera, ground, sunlight, this.lastAltitudeMeters,
-        selectedBody.position, radiusAu(this.selected))
+        selectedBody.position, radiusAu(this.selected), maxReach)
     }
     this.renderFrame()
-    const regionalStatus = [...this.regional].map(([id, layer]) => [id, layer.metrics()] as const)
-    const metricsKey = JSON.stringify(regionalStatus)
-    if (metricsKey !== this.pilotMetricsKey) {
-      this.pilotMetricsKey = metricsKey
-      regionalStatus.forEach(([id, metrics]) => this.onPilotStatus?.(id, metrics))
+    if (now - this.lastPilotMetricsAt >= 250) {
+      this.lastPilotMetricsAt = now
+      const regionalStatus = [...this.regional].map(([id, layer]) => [id, layer.metrics()] as const)
+      const metricsKey = JSON.stringify(regionalStatus)
+      if (metricsKey !== this.pilotMetricsKey) {
+        this.pilotMetricsKey = metricsKey
+        regionalStatus.forEach(([id, metrics]) => this.onPilotStatus?.(id, metrics))
+      }
     }
     const width = this.container.clientWidth, height = this.container.clientHeight
     const markers: ScreenMarker[] = bodyOrder.map(id => {
@@ -1256,9 +1312,14 @@ export class ExplorerScene {
       // drags intended to rotate it. Tiny overview bodies keep their labels.
       const closeSelected = !selectedDyn && id === this.selected && projectedRadius > 12
       const cat = bodyRegistry[id].category
-      const isSmallBody = cat === 'dwarf-planet' || cat === 'asteroid' || cat === 'comet'
-      const smallBodyVisible = !isSmallBody || (!selectedDyn && id === this.selected) || this.orbitFilter.smallBodies
-      return { id, x: (projected.x * .5 + .5) * width, y: (-projected.y * .5 + .5) * height, visible: smallBodyVisible && !closeSelected && projected.z > -1 && projected.z < 1 && projected.x > -1.2 && projected.x < 1.2 && projected.y > -1.2 && projected.y < 1.2 }
+      const isDwarf = cat === 'dwarf-planet'
+      const isSmallBody = cat === 'asteroid' || cat === 'comet'
+      const bodyVisible = isDwarf
+        ? ((!selectedDyn && id === this.selected) || this.orbitFilter.dwarfPlanets)
+        : isSmallBody
+          ? ((!selectedDyn && id === this.selected) || this.orbitFilter.smallBodies)
+          : true
+      return { id, x: (projected.x * .5 + .5) * width, y: (-projected.y * .5 + .5) * height, visible: bodyVisible && !closeSelected && projected.z > -1 && projected.z < 1 && projected.x > -1.2 && projected.x < 1.2 && projected.y > -1.2 && projected.y < 1.2 }
     })
     for (const id of satelliteOrder) {
       const parent = parentOf(id), parentMarker = markers.find(marker => marker.id === parent)!

@@ -16,7 +16,7 @@ const flush = async () => { for (let i = 0; i < 20; i++) await new Promise(r => 
 
 test('real OpenFreeMap tile retains geographic surface classes and water ownership', () => {
   const mask = decodeEarthMask(buffer(), { z: 12, x: 2329, y: 1181 })
-  assert.deepEqual(mask.counts, { landcover: 63, landuse: 11, water: 11, waterway: 4 })
+  assert.deepEqual(mask.counts, { landcover: 63, landuse: 11, transportation: 49, water: 11, waterway: 4 })
   const ids = new Set(mask.classes)
   for (const name of ['forest', 'grass', 'crop', 'urban', 'wetland', 'lake']) assert.ok(ids.has(EARTH_CLASS[name]), name)
   assert.equal(materialClass('landcover', { class: 'rock' }), EARTH_CLASS.rock)

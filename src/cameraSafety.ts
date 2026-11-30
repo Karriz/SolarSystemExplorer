@@ -2,9 +2,11 @@ import { Vector3 } from 'three'
 
 export type CameraSurface = { center: Vector3; radius: number; clearance?: number }
 export const SURFACE_CLEARANCE_METERS = 100
+export const EARTH_SURFACE_CLEARANCE_METERS = 30
 export const MIN_SMALL_BODY_CLEARANCE_METERS = 8
 // Scene coordinates use astronomical units.
 export const SURFACE_CLEARANCE = SURFACE_CLEARANCE_METERS / 149_597_870_700
+export const EARTH_SURFACE_CLEARANCE = EARTH_SURFACE_CLEARANCE_METERS / 149_597_870_700
 
 /** Adaptive surface clearance in AU: 100 m on planets and major moons
  * (R >= 667 m), scaling smoothly down to 15% of body radius (floor 8 m)

@@ -46,7 +46,7 @@ export class EarthVectorSource {
   readonly cacheBudget = 64 * 1024 * 1024
   // A bounded replacement reserve keeps visible masks alive while new ones build.
   readonly budget = 128 * 1024 * 1024
-  private readonly rawBudget = 8 * 1024 * 1024
+  private readonly rawBudget = 12 * 1024 * 1024
 
   private async metadata() {
     if (this.template || this.controller || this.disposed || performance.now() < this.metadataRetry) return
@@ -73,12 +73,12 @@ export class EarthVectorSource {
       let e = this.entries.get(key)
       if (!e) { e = { ...request, key, used: now, retry: 0, bytes: 0, version: 0 }; this.entries.set(key, e) }
       e.used = now; e.priority = r.priority
-      if (!e.texture && !e.building) for (const address of earthVectorTiles(e.address, e.sourceZoom)) {
+      if ((!e.texture && !e.building) || e.address.z >= 13) for (const address of earthVectorTiles(e.address, e.sourceZoom)) {
         const rawKey = tileKey(address)
         this.rawWanted.add(rawKey)
         const tile = this.raw.get(rawKey)
         if (tile) tile.used = now
-        else this.raw.set(rawKey, { address, used: now, retry: 0 })
+        else if (!e.texture && !e.building) this.raw.set(rawKey, { address, used: now, retry: 0 })
       }
     }
     for (const input of requests) {
@@ -101,6 +101,23 @@ export class EarthVectorSource {
     if (!this.wanted.size) this.controller?.abort()
     else if (!this.template) void this.metadata()
     this.trimRaw(); this.pump()
+  }
+
+  /** Share already-downloaded PBFs with downstream 3D feature builders without
+   * issuing duplicate network requests. Prefers higher-detail child tiles (e.g.
+   * four z14 PBFs for a z13 terrain patch) when all four are already cached. */
+  rawTiles(address: TileAddress): { address: TileAddress; buffer: ArrayBuffer }[] | undefined {
+    if (address.z < this.maxZoom) {
+      const children = earthVectorTiles(address, Math.min(this.maxZoom, address.z + 1))
+      const buffers = children.map(a => this.raw.get(tileKey(a))?.buffer)
+      if (buffers.every((b): b is ArrayBuffer => Boolean(b))) {
+        return children.map((a, i) => ({ address: a, buffer: buffers[i] }))
+      }
+    }
+    const directAddr = earthVectorAddress(address, this.maxZoom)
+    const direct = this.raw.get(tileKey(directAddr))?.buffer
+    if (direct) return [{ address: directAddr, buffer: direct }]
+    return undefined
   }
 
   entry(address: TileAddress) {

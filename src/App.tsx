@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { Compass, Info, Layers3 } from 'lucide-react'
+import { Info } from 'lucide-react'
 import { ExplorerScene, type OrbitFilter, type ScreenMarker } from './ExplorerScene'
 import { bodyInfo, bodyOrder, satelliteParents, type BodyId } from './ephemeris'
-import { bodiesByCategory } from './bodyRegistry'
+import { bodiesByCategory, moonsOf } from './bodyRegistry'
 import type { TerrainStatus } from './GlobeTerrainLayer'
 import { isTerrainBody, type TerrainBody } from './terrain'
 import type { RegionalMetrics } from './RegionalTerrainLayer'
@@ -43,17 +43,28 @@ import {
   type LaunchSite,
 } from './spacecraft/launchSites'
 import { Sidebar } from './ui/Sidebar'
+import { TopToolbar } from './ui/TopToolbar'
 import { BodyInfoCard, CatalogInfoCard, LaunchSiteInfoCard, ProbeInfoCard, SatelliteInfoCard, SurfaceMissionInfoCard, type TerrainSettings } from './ui/InfoCard'
 import { Timeline } from './ui/Timeline'
+import { computeRangeForPreset, ensureDateInRange, type TimeRangePresetId, type TimeRangeState } from './ui/timeRange'
+
+function isMobileViewport(): boolean {
+  return typeof window !== 'undefined' && window.innerWidth <= 760
+}
 
 export default function App() {
   const canvasRef = useRef<HTMLDivElement>(null)
   const markerLayerRef = useRef<HTMLDivElement>(null)
   const sceneRef = useRef<ExplorerScene | null>(null)
   const markerRefs = useRef({} as Record<string, HTMLButtonElement | null>)
+  const searchInputRef = useRef<HTMLInputElement>(null)
   const dateRef = useRef(new Date())
+  const wasPlayingBeforeScrubRef = useRef(false)
 
   const [date, setDate] = useState(dateRef.current)
+  const [timeRange, setTimeRange] = useState<TimeRangeState>(() =>
+    computeRangeForPreset('30d', dateRef.current.getTime()),
+  )
   const [selected, setSelected] = useState<BodyId>('sun')
   const [selectedCatalog, setSelectedCatalog] = useState<CatalogSmallBody | null>(null)
   const [pinnedCatalog, setPinnedCatalog] = useState<CatalogSmallBody[]>([])
@@ -83,21 +94,37 @@ export default function App() {
   const [selectedLaunchSite, setSelectedLaunchSite] = useState<LaunchSite | null>(null)
   const [showLaunchSites, setShowLaunchSites] = useState(false)
   const [showAllMoons, setShowAllMoons] = useState<Partial<Record<BodyId, boolean>>>({})
-  const [showIntroduction, setShowIntroduction] = useState(true)
   const [venusSurfaceView, setVenusSurfaceView] = useState(false)
   const [titanSurfaceView, setTitanSurfaceView] = useState(false)
+  const [earthFeatures, setEarthFeatures] = useState(true)
   const [playing, setPlaying] = useState(false)
   const [rangeEnded, setRangeEnded] = useState(false)
   const [speed, setSpeed] = useState(1)
+  const [direction, setDirection] = useState<1 | -1>(1)
   const [showOrbits, setShowOrbits] = useState(true)
   const [showBelts, setShowBelts] = useState(true)
-  const [orbitFilter, setOrbitFilter] = useState<OrbitFilter>({ planets: true, moons: true, smallBodies: false })
-  const [collapsedParents, setCollapsedParents] = useState<Partial<Record<BodyId, boolean>>>({})
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({ 'earth-satellites': true, 'space-probes': true, 'surface-missions': true, 'launch-sites': true })
+  const [orbitFilter, setOrbitFilter] = useState<OrbitFilter>({ planets: true, dwarfPlanets: true, moons: true, smallBodies: false })
+  const [collapsedParents, setCollapsedParents] = useState<Partial<Record<BodyId, boolean>>>(() => {
+    const initial: Partial<Record<BodyId, boolean>> = {}
+    for (const id of bodyOrder) {
+      if (moonsOf(id).length > 0) initial[id] = true
+    }
+    return initial
+  })
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({
+    planets: false,
+    'dwarf-planets': true,
+    asteroids: true,
+    comets: true,
+    'earth-satellites': true,
+    'space-probes': true,
+    'surface-missions': true,
+    'launch-sites': true,
+  })
   const [query, setQuery] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
   const [infoOpen, setInfoOpen] = useState(true)
-  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [sidebarOpen, setSidebarOpen] = useState(() => !isMobileViewport())
   const [contextLost, setContextLost] = useState(false)
 
   const [regionalStatuses, setRegionalStatuses] = useState<Partial<Record<'earth' | 'moon', RegionalMetrics>>>({})
@@ -117,7 +144,7 @@ export default function App() {
   }
 
   const hasSmallBodies = useMemo(
-    () => bodiesByCategory('dwarf-planet').length > 0 || bodiesByCategory('asteroid').length > 0 || bodiesByCategory('comet').length > 0,
+    () => bodiesByCategory('asteroid').length > 0 || bodiesByCategory('comet').length > 0,
     [],
   )
 
@@ -252,8 +279,6 @@ export default function App() {
       (body, status) => setSurfaceColorStatuses(previous => ({ ...previous, [body]: status })),
     )
     explorer.setDate(dateRef.current)
-    // Playback advances time inside the render loop every frame; React only
-    // needs the readout, so throttle state updates to keep the UI cheap.
     let lastDateUi = 0
     explorer.onDateChange = (next, ended) => {
       dateRef.current = next
@@ -261,6 +286,7 @@ export default function App() {
       if (ended || now - lastDateUi > 100) {
         lastDateUi = now
         setDate(next)
+        setTimeRange(prev => ensureDateInRange(prev, next.getTime()))
       }
       if (ended) {
         setPlaying(false)
@@ -270,20 +296,20 @@ export default function App() {
     explorer.onContextLossChange = lost => setContextLost(lost)
     explorer.onHoverSatellite = hover => setHoveredSatellite(hover)
     explorer.onSelectSatellite = sat => {
-      setShowIntroduction(false)
       setSelectedCatalog(null)
       setSelectedProbe(null)
+      setSelectedSurfaceMission(null)
+      setSelectedLaunchSite(null)
       setSelectedSatellite(sat)
       setSelected('earth')
       setInfoOpen(true)
       setSearchOpen(false)
       setQuery('')
-      setSidebarOpen(false)
+      if (isMobileViewport()) setSidebarOpen(false)
       explorer.focusEarthSatellite(sat)
     }
     sceneRef.current = explorer
 
-    // Explicitly opt-in diagnostic bridge for repeatable pilot browser tests.
     if (new URLSearchParams(location.search).has('terrainPilot')) {
       Object.assign(window, {
         terrainPilot: {
@@ -325,17 +351,38 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    sceneRef.current?.setPlayback(playing ? speed : 0)
-    // Show the exact instant playback stopped at (the readout is throttled).
+    sceneRef.current?.setPlayback(playing ? speed * direction : 0)
     if (!playing) setDate(dateRef.current)
-  }, [playing, speed])
+  }, [playing, speed, direction])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      const tag = target?.tagName
+      const isEditable = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable
+      if (event.key === '/' && !isEditable && !event.metaKey && !event.ctrlKey) {
+        event.preventDefault()
+        setSidebarOpen(true)
+        requestAnimationFrame(() => searchInputRef.current?.focus())
+      } else if (event.code === 'Space' && !isEditable && tag !== 'BUTTON') {
+        event.preventDefault()
+        setRangeEnded(false)
+        setPlaying(p => !p)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
+  function closeMobileSidebar() {
+    if (isMobileViewport()) setSidebarOpen(false)
+  }
 
   function choose(id: BodyId) {
     const parent = satelliteParents[id]
     if (parent && collapsedParents[parent]) {
       setCollapsedParents(prev => ({ ...prev, [parent]: false }))
     }
-    setShowIntroduction(false)
     setSelectedCatalog(null)
     setSelectedSatellite(null)
     setSelectedProbe(null)
@@ -345,12 +392,11 @@ export default function App() {
     setInfoOpen(true)
     setSearchOpen(false)
     setQuery('')
-    setSidebarOpen(false)
+    closeMobileSidebar()
     sceneRef.current?.focus(id)
   }
 
   function chooseCatalog(body: CatalogSmallBody) {
-    setShowIntroduction(false)
     setSelectedSatellite(null)
     setSelectedProbe(null)
     setSelectedSurfaceMission(null)
@@ -359,13 +405,12 @@ export default function App() {
     setInfoOpen(true)
     setSearchOpen(false)
     setQuery('')
-    setSidebarOpen(false)
+    closeMobileSidebar()
     sceneRef.current?.focusCatalogBody(body)
   }
 
   function chooseSatellite(sat: EarthSatellite) {
     ensureSatellitesLoaded()
-    setShowIntroduction(false)
     setSelectedCatalog(null)
     setSelectedProbe(null)
     setSelectedSurfaceMission(null)
@@ -375,7 +420,7 @@ export default function App() {
     setInfoOpen(true)
     setSearchOpen(false)
     setQuery('')
-    setSidebarOpen(false)
+    closeMobileSidebar()
     if (!showSatellites) {
       setShowSatellites(true)
       sceneRef.current?.setSatellitesVisible(true)
@@ -385,7 +430,6 @@ export default function App() {
 
   function chooseProbe(probe: SpaceProbe) {
     ensureProbesLoaded()
-    setShowIntroduction(false)
     setSelectedCatalog(null)
     setSelectedSatellite(null)
     setSelectedSurfaceMission(null)
@@ -395,13 +439,12 @@ export default function App() {
     setInfoOpen(true)
     setSearchOpen(false)
     setQuery('')
-    setSidebarOpen(false)
+    closeMobileSidebar()
     sceneRef.current?.focusSpaceProbe(probe)
   }
 
   function chooseSurfaceMission(mission: SurfaceMission) {
     ensureSurfaceMissionsLoaded()
-    setShowIntroduction(false)
     setSelectedCatalog(null)
     setSelectedSatellite(null)
     setSelectedProbe(null)
@@ -411,7 +454,7 @@ export default function App() {
     setInfoOpen(true)
     setSearchOpen(false)
     setQuery('')
-    setSidebarOpen(false)
+    closeMobileSidebar()
     if (!showSurfaceMissions) {
       setShowSurfaceMissions(true)
       sceneRef.current?.setSurfaceMissionsVisible(true)
@@ -421,7 +464,6 @@ export default function App() {
 
   function chooseLaunchSite(site: LaunchSite) {
     ensureLaunchesLoaded()
-    setShowIntroduction(false)
     setSelectedCatalog(null)
     setSelectedSatellite(null)
     setSelectedProbe(null)
@@ -431,7 +473,7 @@ export default function App() {
     setInfoOpen(true)
     setSearchOpen(false)
     setQuery('')
-    setSidebarOpen(false)
+    closeMobileSidebar()
     if (!showLaunchSites) {
       setShowLaunchSites(true)
       sceneRef.current?.setLaunchSitesVisible(true)
@@ -545,12 +587,23 @@ export default function App() {
     setRangeEnded(false)
     dateRef.current = next
     setDate(next)
+    setTimeRange(prev => ensureDateInRange(prev, next.getTime()))
     sceneRef.current?.setDate(next)
+  }
+
+  function selectRangePreset(preset: Exclude<TimeRangePresetId, 'custom'>) {
+    setTimeRange(computeRangeForPreset(preset, dateRef.current.getTime()))
+  }
+
+  function setCustomRange(nextRange: TimeRangeState) {
+    setTimeRange(nextRange)
+    const currentMs = dateRef.current.getTime()
+    if (currentMs < nextRange.startMs) updateDate(new Date(nextRange.startMs))
+    else if (currentMs > nextRange.endMs) updateDate(new Date(nextRange.endMs))
   }
 
   function goOverview(keepInfoOpen = false) {
     sceneRef.current?.overview()
-    setShowIntroduction(true)
     setSelectedCatalog(null)
     setSelectedSatellite(null)
     setSelectedProbe(null)
@@ -578,24 +631,39 @@ export default function App() {
         <div className="context-lost-overlay" role="alert">
           <div>
             <strong>3D graphics context paused</strong>
-            <p>The browser temporarily released the graphics context. Waiting to restore, or reload to continue.</p>
-            <button onClick={() => window.location.reload()}>Reload view</button>
+            <p>Waiting to restore the WebGL context, or reload to continue.</p>
+            <button type="button" onClick={() => window.location.reload()}>Reload</button>
           </div>
         </div>
       )}
 
-      <header className="topbar">
-        <div className="brand" onClick={() => goOverview()} role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') goOverview() }}>
-          <span className="brand-mark"><span /></span>
-          <span><strong>ORRERY</strong><small>SOLAR SYSTEM EXPLORER</small></span>
-        </div>
-        <div className="topbar-actions">
-          <button className="icon-button mobile-menu" aria-label="Open explorer" onClick={() => setSidebarOpen(!sidebarOpen)}><Layers3 size={19} /></button>
-        </div>
-      </header>
+      <TopToolbar
+        sidebarOpen={sidebarOpen}
+        showOrbits={showOrbits}
+        orbitFilter={orbitFilter}
+        showBelts={showBelts}
+        hasSmallBodies={hasSmallBodies}
+        showSatellites={showSatellites}
+        satelliteCategories={satelliteCategories}
+        constellationState={constellationState}
+        showProbes={showProbes}
+        showSurfaceMissions={showSurfaceMissions}
+        showLaunchSites={showLaunchSites}
+        onToggleSidebar={() => setSidebarOpen(o => !o)}
+        onOverview={() => goOverview(true)}
+        onToggleOrbits={() => { sceneRef.current?.setOrbits(!showOrbits); setShowOrbits(!showOrbits) }}
+        onToggleOrbitGroup={toggleOrbitGroup}
+        onToggleBelts={() => { const next = !showBelts; setShowBelts(next); sceneRef.current?.setBelts(next) }}
+        onToggleSatellites={toggleSatellitesVisible}
+        onToggleSatelliteCategory={toggleSatelliteCategory}
+        onToggleProbes={toggleProbesVisible}
+        onToggleSurfaceMissions={toggleSurfaceMissionsVisible}
+        onToggleLaunchSites={toggleLaunchSitesVisible}
+      />
 
       <Sidebar
         open={sidebarOpen}
+        searchInputRef={searchInputRef}
         selected={selected}
         selectedCatalog={selectedCatalog}
         selectedSatellite={selectedSatellite}
@@ -628,6 +696,7 @@ export default function App() {
         collapsedParents={collapsedParents}
         collapsedGroups={collapsedGroups}
         showAllMoons={showAllMoons}
+        onOverview={() => goOverview()}
         onClose={() => setSidebarOpen(false)}
         onQueryChange={setQuery}
         onSearchOpenChange={setSearchOpen}
@@ -656,61 +725,41 @@ export default function App() {
 
       <div className="marker-layer" ref={markerLayerRef}>
         {bodyOrder.map(id => (
-          <button key={id} ref={element => { markerRefs.current[id] = element }} className={`marker ${!selectedCatalog && !selectedSatellite && !selectedProbe && selected === id ? 'selected' : ''} marker-${id}`} onClick={() => choose(id)} aria-label={`Focus ${bodyInfo[id].name}`}>
+          <button key={id} type="button" ref={element => { markerRefs.current[id] = element }} className={`marker ${!selectedCatalog && !selectedSatellite && !selectedProbe && selected === id ? 'selected' : ''} marker-${id}`} onClick={() => choose(id)} aria-label={`Focus ${bodyInfo[id].name}`}>
             <span className="marker-point" style={{ '--body-color': bodyInfo[id].color } as CSSProperties} />
             <span className="marker-label">{bodyInfo[id].name}</span>
           </button>
         ))}
         {dynamicMarkersList.map(body => (
-          <button key={body.id} ref={element => { markerRefs.current[body.id] = element }} className={`marker ${selectedCatalog?.id === body.id ? 'selected' : ''}`} onClick={() => chooseCatalog(body)} aria-label={`Focus ${body.label}`}>
+          <button key={body.id} type="button" ref={element => { markerRefs.current[body.id] = element }} className={`marker ${selectedCatalog?.id === body.id ? 'selected' : ''}`} onClick={() => chooseCatalog(body)} aria-label={`Focus ${body.label}`}>
             <span className="marker-point" style={{ '--body-color': body.color } as CSSProperties} />
             <span className="marker-label">{body.label}</span>
           </button>
         ))}
         {satelliteMarkersList.map(sat => (
-          <button key={sat.id} ref={element => { markerRefs.current[sat.id] = element }} className={`marker ${selectedSatellite?.id === sat.id ? 'selected' : ''}`} onClick={() => chooseSatellite(sat)} aria-label={`Focus ${sat.name}`}>
+          <button key={sat.id} type="button" ref={element => { markerRefs.current[sat.id] = element }} className={`marker ${selectedSatellite?.id === sat.id ? 'selected' : ''}`} onClick={() => chooseSatellite(sat)} aria-label={`Focus ${sat.name}`}>
             <span className="marker-point" style={{ '--body-color': sat.color } as CSSProperties} />
             <span className="marker-label">{sat.name}</span>
           </button>
         ))}
         {probeMarkersList.map(probe => (
-          <button key={probe.id} ref={element => { markerRefs.current[probe.id] = element }} className={`marker ${selectedProbe?.id === probe.id ? 'selected' : ''}`} onClick={() => chooseProbe(probe)} aria-label={`Focus ${probe.name}`}>
+          <button key={probe.id} type="button" ref={element => { markerRefs.current[probe.id] = element }} className={`marker ${selectedProbe?.id === probe.id ? 'selected' : ''}`} onClick={() => chooseProbe(probe)} aria-label={`Focus ${probe.name}`}>
             <span className="marker-point" style={{ '--body-color': probe.color } as CSSProperties} />
             <span className="marker-label">{probe.name}</span>
           </button>
         ))}
         {surfaceMarkersList.map(m => (
-          <button key={m.id} ref={element => { markerRefs.current[m.id] = element }} className={`marker ${selectedSurfaceMission?.id === m.id ? 'selected' : ''}`} onClick={() => chooseSurfaceMission(m)} aria-label={`Fly to ${m.name}`}>
+          <button key={m.id} type="button" ref={element => { markerRefs.current[m.id] = element }} className={`marker ${selectedSurfaceMission?.id === m.id ? 'selected' : ''}`} onClick={() => chooseSurfaceMission(m)} aria-label={`Focus ${m.name}`}>
             <span className="marker-point" style={{ '--body-color': m.color } as CSSProperties} />
             <span className="marker-label">{m.name}</span>
           </button>
         ))}
         {launchMarkersList.map(site => (
-          <button key={site.id} ref={element => { markerRefs.current[site.id] = element }} className={`marker ${selectedLaunchSite?.id === site.id ? 'selected' : ''}`} onClick={() => chooseLaunchSite(site)} aria-label={`Fly to ${site.name}`}>
+          <button key={site.id} type="button" ref={element => { markerRefs.current[site.id] = element }} className={`marker ${selectedLaunchSite?.id === site.id ? 'selected' : ''}`} onClick={() => chooseLaunchSite(site)} aria-label={`Focus ${site.name}`}>
             <span className="marker-point" style={{ '--body-color': launchSiteColor(site) } as CSSProperties} />
             <span className="marker-label">{site.upcomingCount > 0 ? `${site.name} (${site.upcomingCount})` : site.name}</span>
           </button>
         ))}
-      </div>
-
-      {!selectedCatalog && !selectedSatellite && !selectedProbe && !selectedSurfaceMission && !selectedLaunchSite && selected === 'sun' && showIntroduction && (
-        <div className="scene-caption">
-          <span className="eyebrow">THE COSMOS, AT YOUR FINGERTIPS</span>
-          <h1>Explore our<br /><em>Solar System.</em></h1>
-          <p>Travel through space and time. Discover the worlds that orbit our Sun.</p>
-        </div>
-      )}
-
-      <div className="view-controls">
-        <button title="Solar System overview" onClick={() => goOverview(true)}><Compass size={18} /> <span>Overview</span></button>
-        <button title="Toggle orbit paths" className={showOrbits ? 'control-on' : ''} onClick={() => { sceneRef.current?.setOrbits(!showOrbits); setShowOrbits(!showOrbits) }}><Layers3 size={18} /> <span>Orbits</span></button>
-        {showOrbits && <button title="Toggle moon orbit paths" className={`orbit-chip ${orbitFilter.moons ? 'control-on' : ''}`} onClick={() => toggleOrbitGroup('moons')}><span>Moons</span></button>}
-        <button title="Toggle subtle Main Asteroid Belt, Jupiter Trojans, and Kuiper Belt dust" className={`orbit-chip ${showBelts ? 'control-on' : ''}`} onClick={() => { const next = !showBelts; setShowBelts(next); sceneRef.current?.setBelts(next) }}><span>Belts</span></button>
-        {hasSmallBodies && <button title="Show dwarf planets, asteroids, and comets in overview and orbits" className={`orbit-chip ${orbitFilter.smallBodies ? 'control-on' : ''}`} onClick={() => toggleOrbitGroup('smallBodies')}><span>Small Bodies</span></button>}
-        <button title="Toggle active Earth satellites (CelesTrak OMM)" className={`orbit-chip ${showSatellites ? 'control-on' : ''}`} onClick={toggleSatellitesVisible}><span>Satellites</span></button>
-        <button title="Toggle active deep-space probes (NASA/JPL Horizons)" className={`orbit-chip ${showProbes ? 'control-on' : ''}`} onClick={toggleProbesVisible}><span>Probes</span></button>
-        <button title="Toggle planetary landing sites and rover tracks" className={`orbit-chip ${showSurfaceMissions ? 'control-on' : ''}`} onClick={toggleSurfaceMissionsVisible}><span>Landings</span></button>
-        <button title="Toggle orbital launch sites and upcoming launch schedule (Launch Library 2)" className={`orbit-chip ${showLaunchSites ? 'control-on' : ''}`} onClick={toggleLaunchSitesVisible}><span>Launches</span></button>
       </div>
 
       {infoOpen && selectedLaunchSite && (
@@ -778,7 +827,7 @@ export default function App() {
           terrainStatus={terrainStatus}
           terrainSettings={currentTerrainSettings}
           onClose={() => setInfoOpen(false)}
-          onFocus={id => { setShowIntroduction(false); sceneRef.current?.focus(id) }}
+          onFocus={id => sceneRef.current?.focus(id)}
           onChoose={choose}
           onToggleVenusSurface={() => { const reveal = !venusSurfaceView; sceneRef.current?.setAtmosphereVisible('venus', !reveal); setVenusSurfaceView(reveal) }}
           onToggleTitanSurface={() => { const reveal = !titanSurfaceView; sceneRef.current?.setAtmosphereVisible('titan', !reveal); setTitanSurfaceView(reveal) }}
@@ -786,20 +835,43 @@ export default function App() {
           onPilot={id => sceneRef.current?.pilot(id)}
           onToggleTerrain={() => { sceneRef.current?.setTerrain(!currentTerrainSettings.enabled, selected); setTerrainSetting({ enabled: !currentTerrainSettings.enabled }) }}
           onToggleTerrainShadows={() => { sceneRef.current?.setTerrainShadows(!currentTerrainSettings.shadows, selected); setTerrainSetting({ shadows: !currentTerrainSettings.shadows }) }}
+          earthFeatures={earthFeatures}
+          onToggleEarthFeatures={() => { const next = !earthFeatures; setEarthFeatures(next); sceneRef.current?.setEarthFeaturesEnabled(next) }}
           onTerrainExaggeration={value => { sceneRef.current?.setTerrainExaggeration(value, selected); setTerrainSetting({ exaggeration: value }) }}
         />
       )}
-      {!infoOpen && <button className="reopen-info" onClick={() => setInfoOpen(true)}><Info size={17} /> Show details</button>}
+      {!infoOpen && (
+        <button type="button" className="reopen-info" onClick={() => setInfoOpen(true)}>
+          <Info size={15} />
+          <span>Details</span>
+        </button>
+      )}
 
       <Timeline
         date={date}
         playing={playing}
         speed={speed}
+        direction={direction}
         rangeEnded={rangeEnded}
+        timeRange={timeRange}
+        sidebarOpen={sidebarOpen}
         onTogglePlay={() => { setRangeEnded(false); setPlaying(p => !p) }}
+        onToggleDirection={() => { setRangeEnded(false); setDirection(d => (d === 1 ? -1 : 1)) }}
         onDateChange={updateDate}
         onSpeedChange={setSpeed}
         onResetNow={() => { setPlaying(false); updateDate(new Date()) }}
+        onSelectRangePreset={selectRangePreset}
+        onSetCustomRange={setCustomRange}
+        onScrubStart={() => {
+          wasPlayingBeforeScrubRef.current = playing
+          if (playing) setPlaying(false)
+        }}
+        onScrubEnd={() => {
+          if (wasPlayingBeforeScrubRef.current) {
+            wasPlayingBeforeScrubRef.current = false
+            setPlaying(true)
+          }
+        }}
       />
     </main>
   )

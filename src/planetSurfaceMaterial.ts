@@ -104,23 +104,6 @@ function moonColorSharpenChunk() {
           moonDelta = clamp(moonDelta, -moonLimit, moonLimit);
           moonColor.rgb = clamp(moonCenter + moonDelta * (${glslFloat(strength)} * moonSharp), 0.0, 1.0);
         }
-        if (moonVectorReady > 0.5) {
-          vec2 ll = surfaceLonLat();
-          float centerLon = (moonVectorBounds.x + moonVectorBounds.z) * 0.5;
-          float localLon = mod(ll.x - centerLon + 180.0, 360.0) - 180.0;
-          vec2 patchUv = vec2(0.5 + localLon / (moonVectorBounds.z - moonVectorBounds.x),
-            (ll.y - moonVectorBounds.y) / (moonVectorBounds.w - moonVectorBounds.y));
-          vec2 edge = min(patchUv, 1.0 - patchUv);
-          float weight = smoothstep(0.0, 0.08, min(edge.x, edge.y));
-          weight *= 1.0 - smoothstep(78.0, 80.0, abs(ll.y));
-          vec2 safePatchUv = clamp(patchUv, 0.0, 1.0);
-          vec3 patchColor = texture2D(moonVectorMap, safePatchUv).rgb;
-          if (moonVectorSoftReady > 0.5) {
-            vec3 softColor = texture2D(moonVectorSoftMap, safePatchUv).rgb;
-            patchColor = softColor;
-          }
-          moonColor.rgb = mix(moonColor.rgb, patchColor, weight);
-        }
         diffuseColor *= moonColor;
         #endif`
 }
@@ -152,9 +135,7 @@ export function configurePlanetSurfaceMaterial(material: THREE.Material, state: 
     if (shaded) Object.assign(shader.uniforms, { moonDetailMap: state.detailMap, moonDetailReady: state.detailMapReady,
       moonMediumMap: state.mediumDetailMap, moonMediumReady: state.mediumDetailReady, moonColorSharpen: state.colorSharpen,
       moonFineScale: { value: fineScale }, moonMediumScale: { value: mediumScale },
-      moonAlbedoStrength: { value: profile.albedoStrength }, moonVisibilityLift: { value: profile.visibilityLift ?? 0 },
-      moonVectorMap: state.vectorColorMap, moonVectorBounds: state.vectorColorBounds, moonVectorReady: state.vectorColorReady,
-      moonVectorSoftMap: state.vectorColorSoftMap, moonVectorSoftReady: state.vectorColorSoftReady })
+      moonAlbedoStrength: { value: profile.albedoStrength }, moonVisibilityLift: { value: profile.visibilityLift ?? 0 } })
     if (clip) Object.assign(shader.uniforms, { surfaceClips: state.clips, surfaceClipCount: state.clipCount })
     shader.vertexShader = `varying float vMoonFade; varying float vMoonMediumFade; varying vec3 vMoonDir; uniform vec3 moonCamera; uniform vec3 moonOrigin; uniform float moonMetersPerUnit; uniform float moonDetail;
       ${shader.vertexShader}`
@@ -183,9 +164,7 @@ export function configurePlanetSurfaceMaterial(material: THREE.Material, state: 
       shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', moonColorSharpenChunk())
     }
     if (shaded) {
-      shader.fragmentShader = `uniform sampler2D moonVectorMap; uniform vec4 moonVectorBounds; uniform float moonVectorReady;
-        uniform sampler2D moonVectorSoftMap; uniform float moonVectorSoftReady;
-        uniform sampler2D moonDetailMap; uniform float moonDetailReady;
+      shader.fragmentShader = `uniform sampler2D moonDetailMap; uniform float moonDetailReady;
         uniform sampler2D moonMediumMap; uniform float moonMediumReady;
         uniform float moonColorSharpen;
         uniform float moonFineScale; uniform float moonMediumScale;

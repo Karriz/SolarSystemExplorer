@@ -26,18 +26,20 @@ try {
   const startupTerrain = requests.filter(u => /\/terrain\/|\/hillshade\//.test(u))
   assert.equal(startupTerrain.length, 0, `expected 0 startup terrain/hillshade requests, got ${startupTerrain.join(', ')}`)
 
-  // 2. Sidebar grouping: collapse & expand Jupiter's moons, and verify Moons orbit chip toggles cleanly.
-  const jupToggle = page.getByRole('button', { name: /Hide Jupiter moons/i })
-  await jupToggle.click()
+  // 2. Sidebar grouping: expand & collapse Jupiter's moons (closed by default), and verify Moons orbit switch toggles cleanly.
   assert.equal(await page.locator('.body-row').filter({ hasText: 'Europa' }).count(), 0)
   await page.getByRole('button', { name: /Show Jupiter moons/i }).click()
   assert.equal(await page.locator('.body-row').filter({ hasText: 'Europa' }).count(), 1)
+  await page.getByRole('button', { name: /Hide Jupiter moons/i }).click()
+  assert.equal(await page.locator('.body-row').filter({ hasText: 'Europa' }).count(), 0)
 
-  const moonsChip = page.locator('.view-controls button.orbit-chip')
-  await moonsChip.click()
+  await page.getByRole('button', { name: /Layers/i }).click()
+  const moonsSwitch = page.getByRole('switch', { name: 'Moons' })
+  await moonsSwitch.click()
   assert.equal(await page.evaluate(() => [...__stage0Scene.satelliteOrbits.values()].every(o => !o.visible)), true)
-  await moonsChip.click()
+  await moonsSwitch.click()
   assert.equal(await page.evaluate(() => [...__stage0Scene.satelliteOrbits.values()].every(o => o.visible)), true)
+  await page.keyboard.press('Escape')
 
   // 3. Visit 5 solid worlds to verify single shared catalog fetch, bounded VRAM LRU (<= 4), and clean reload on revisit.
   const visit = async (body, lat, lon) => {
