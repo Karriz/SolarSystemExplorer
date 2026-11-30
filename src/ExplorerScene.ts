@@ -58,9 +58,76 @@ import type { SurfaceMission, SurfaceMissionCatalogIndex } from './spacecraft/su
 import { SurfaceMissionLayer } from './spacecraft/SurfaceMissionLayer'
 import type { LaunchCatalogIndex, LaunchSite } from './spacecraft/launchSites'
 import { LaunchSiteLayer } from './spacecraft/LaunchSiteLayer'
+import {
+  isPointOccluded,
+  MarkerDeclutterer,
+  type DeclutterInput,
+  type LabelPlacement,
+  type MarkerKind,
+  type OccludingSphere,
+} from './markerDeclutter'
 
-export type ScreenMarker = { id: string; x: number; y: number; visible: boolean; label?: string; color?: string; isCatalog?: boolean; isSatellite?: boolean; isProbe?: boolean; isSurfaceMission?: boolean; isLaunchSite?: boolean }
+export type ScreenMarker = {
+  id: string
+  x: number
+  y: number
+  visible: boolean
+  showPoint: boolean
+  showLabel: boolean
+  placement: LabelPlacement
+  label?: string
+  color?: string
+  isCatalog?: boolean
+  isSatellite?: boolean
+  isProbe?: boolean
+  isSurfaceMission?: boolean
+  isLaunchSite?: boolean
+}
 export type OrbitFilter = { planets: boolean; dwarfPlanets: boolean; moons: boolean; smallBodies: boolean }
+
+const PLANET_PRIORITY: Partial<Record<BodyId, number>> = {
+  sun: 1000,
+  earth: 920,
+  jupiter: 915,
+  saturn: 914,
+  mars: 912,
+  venus: 910,
+  mercury: 908,
+  uranus: 906,
+  neptune: 905,
+  moon: 740,
+  titan: 725,
+  ganymede: 722,
+  europa: 720,
+  io: 718,
+  callisto: 716,
+  enceladus: 712,
+  triton: 710,
+  charon: 708,
+  pluto: 660,
+  ceres: 655,
+}
+
+function bodyMarkerKind(id: BodyId): MarkerKind {
+  const cat = bodyRegistry[id].category
+  if (cat === 'asteroid' || cat === 'comet') return 'small-body'
+  return cat
+}
+
+function bodyMarkerPriority(id: BodyId): number {
+  const override = PLANET_PRIORITY[id]
+  if (override !== undefined) return override
+  const desc = bodyRegistry[id]
+  switch (desc.category) {
+    case 'star': return 1000
+    case 'planet': return 900
+    case 'moon': return desc.prominent ? 700 : 420
+    case 'dwarf-planet': return desc.prominent ? 640 : 600
+    case 'asteroid':
+    case 'comet':
+      return desc.prominent ? 410 : 380
+  }
+}
 
 type DynamicSmallBodyEntry = {
   body: CatalogSmallBody
@@ -164,6 +231,7 @@ export class ExplorerScene {
   onHoverSatellite: ((hover: { sat: EarthSatellite; x: number; y: number } | null) => void) | null = null
   private pointerDownPos: { x: number; y: number } | null = null
   private lastHoveredSatId: string | null = null
+  private markerDeclutterer = new MarkerDeclutterer()
   private readonly handlePointerDown = (event: PointerEvent) => {
     if (event.button !== 0) return
     this.pointerDownPos = { x: event.clientX, y: event.clientY }
@@ -977,6 +1045,8 @@ export class ExplorerScene {
     this.satelliteLayer.selectSatellite(null, this.date)
     this.selectedProbe = null
     this.probeLayer.selectProbe(null, this.date)
+    this.surfaceMissionLayer.selectMission(null)
+    this.launchSiteLayer.selectSite(null)
     this.pruneUnpinnedDynamicBodies()
     const focusRadius = isGiantBody(id)
       ? (giantPlanetProfiles[id].equatorialKm + 20) / AU_KM
@@ -1006,6 +1076,8 @@ export class ExplorerScene {
     this.satelliteLayer.selectSatellite(null, this.date)
     this.selectedProbe = null
     this.probeLayer.selectProbe(null, this.date)
+    this.surfaceMissionLayer.selectMission(null)
+    this.launchSiteLayer.selectSite(null)
     this.pruneUnpinnedDynamicBodies()
     this.recenterControls(radiusAu('sun'))
     this.selected = 'sun'
@@ -1303,11 +1375,34 @@ export class ExplorerScene {
       }
     }
     const width = this.container.clientWidth, height = this.container.clientHeight
-    const markers: ScreenMarker[] = bodyOrder.map(id => {
+    const declutterInputs: DeclutterInput[] = []
+    const markerMeta = new Map<string, Partial<ScreenMarker>>()
+    const bodyProjected = new Map<BodyId, { x: number; y: number }>()
+    const tanHalfFov = Math.tan(this.camera.fov * DEG / 2)
+
+    // Collect prominent foreground globes that can visually occlude markers behind them.
+    const occluders: OccludingSphere[] = []
+    for (const id of bodyOrder) {
+      const mesh = this.bodies.get(id)!
+      const distance = this.camera.position.distanceTo(mesh.position)
+      const r = radiusAu(id)
+      const projectedRadius = r * height / (2 * tanHalfFov * Math.max(distance, 1e-12))
+      if (projectedRadius >= 3) {
+        occluders.push({
+          id,
+          x: mesh.position.x,
+          y: mesh.position.y,
+          z: mesh.position.z,
+          radius: r * 0.995,
+        })
+      }
+    }
+
+    for (const id of bodyOrder) {
       const mesh = this.bodies.get(id)!
       const projected = mesh.position.clone().project(this.camera)
       const distance = this.camera.position.distanceTo(mesh.position)
-      const projectedRadius = radiusAu(id) * height / (2 * Math.tan(this.camera.fov * DEG / 2) * Math.max(distance, 1e-12))
+      const projectedRadius = radiusAu(id) * height / (2 * tanHalfFov * Math.max(distance, 1e-12))
       // Once the selected globe is visible, its center label must not intercept
       // drags intended to rotate it. Tiny overview bodies keep their labels.
       const closeSelected = !selectedDyn && id === this.selected && projectedRadius > 12
@@ -1319,82 +1414,137 @@ export class ExplorerScene {
         : isSmallBody
           ? ((!selectedDyn && id === this.selected) || this.orbitFilter.smallBodies)
           : true
-      return { id, x: (projected.x * .5 + .5) * width, y: (-projected.y * .5 + .5) * height, visible: bodyVisible && !closeSelected && projected.z > -1 && projected.z < 1 && projected.x > -1.2 && projected.x < 1.2 && projected.y > -1.2 && projected.y < 1.2 }
-    })
-    for (const id of satelliteOrder) {
-      const parent = parentOf(id), parentMarker = markers.find(marker => marker.id === parent)!
-      const marker = markers.find(marker => marker.id === id)!
-      const separation = Math.hypot(marker.x - parentMarker.x, marker.y - parentMarker.y)
-      const distance = this.camera.position.distanceTo(this.bodies.get(parent)!.position)
-      marker.visible &&= (!selectedDyn && this.selected === id) || (distance < (parent === 'earth' ? .08 : .025) && separation >= 28)
+      const x = (projected.x * .5 + .5) * width
+      const y = (-projected.y * .5 + .5) * height
+      bodyProjected.set(id, { x, y })
+      let visible = bodyVisible && !closeSelected && projected.z > -1 && projected.z < 1 && projected.x > -1.2 && projected.x < 1.2 && projected.y > -1.2 && projected.y < 1.2
+      if (visible && bodyRegistry[id].parentId) {
+        const parent = parentOf(id)
+        const parentPos = bodyProjected.get(parent)
+        const separation = parentPos ? Math.hypot(x - parentPos.x, y - parentPos.y) : Infinity
+        const parentDist = this.camera.position.distanceTo(this.bodies.get(parent)!.position)
+        visible &&= (!selectedDyn && this.selected === id) || (parentDist < (parent === 'earth' ? .08 : .025) && separation >= 22)
+      }
+      if (visible && occluders.length > 0 && isPointOccluded(this.camera.position, mesh.position, occluders, id)) {
+        visible = false
+      }
+      declutterInputs.push({
+        id,
+        x,
+        y,
+        visible,
+        label: bodyRegistry[id].name,
+        kind: bodyMarkerKind(id),
+        priority: bodyMarkerPriority(id),
+        selected: !selectedDyn && !selectedSat && !selectedPrb && this.selected === id,
+        projectedRadiusPx: projectedRadius,
+      })
     }
     for (const [id, entry] of this.dynamicBodies) {
       const projected = entry.mesh.position.clone().project(this.camera)
       const distance = this.camera.position.distanceTo(entry.mesh.position)
-      const projectedRadius = entry.maxRadiusAu * height / (2 * Math.tan(this.camera.fov * DEG / 2) * Math.max(distance, 1e-12))
+      const projectedRadius = entry.maxRadiusAu * height / (2 * tanHalfFov * Math.max(distance, 1e-12))
       const closeSelected = id === this.selectedDynamicId && projectedRadius > 12
-      markers.push({
+      let visible = !closeSelected && projected.z > -1 && projected.z < 1 && projected.x > -1.2 && projected.x < 1.2 && projected.y > -1.2 && projected.y < 1.2
+      if (visible && occluders.length > 0 && isPointOccluded(this.camera.position, entry.mesh.position, occluders)) {
+        visible = false
+      }
+      declutterInputs.push({
         id,
-        label: entry.body.label,
-        color: entry.body.color,
-        isCatalog: true,
         x: (projected.x * .5 + .5) * width,
         y: (-projected.y * .5 + .5) * height,
-        visible: !closeSelected && projected.z > -1 && projected.z < 1 && projected.x > -1.2 && projected.x < 1.2 && projected.y > -1.2 && projected.y < 1.2,
+        visible,
+        label: entry.body.label,
+        kind: 'small-body',
+        priority: 390,
+        selected: id === this.selectedDynamicId,
+        pinned: entry.pinned,
+        projectedRadiusPx: projectedRadius,
       })
+      markerMeta.set(id, { label: entry.body.label, color: entry.body.color, isCatalog: true })
     }
     const satMarkers = this.satelliteLayer.projectMarkers(this.date, earthWorldPos, this.origin, this.camera, width, height)
     for (const sm of satMarkers) {
       const isFocusedSat = selectedSat?.id === sm.id
       const satDist = focusedSatObj ? this.camera.position.distanceTo(focusedSatObj.position) : Infinity
-      const satProjectedRadius = this.satelliteLayer.getFocusedRadiusAu() * height / (2 * Math.tan(this.camera.fov * DEG / 2) * Math.max(satDist, 1e-12))
+      const satProjectedRadius = this.satelliteLayer.getFocusedRadiusAu() * height / (2 * tanHalfFov * Math.max(satDist, 1e-12))
       const closeSat = isFocusedSat && satProjectedRadius > 55
-      markers.push({
+      let visible = sm.visible && !closeSat
+      if (visible && occluders.length > 0 && isPointOccluded(this.camera.position, { x: sm.wx, y: sm.wy, z: sm.wz }, occluders)) {
+        visible = false
+      }
+      declutterInputs.push({
         id: sm.id,
-        label: sm.label,
-        color: sm.color,
-        isSatellite: true,
         x: sm.x,
         y: sm.y,
-        visible: sm.visible && !closeSat,
+        visible,
+        label: sm.label,
+        kind: 'satellite',
+        priority: 500,
+        selected: sm.selected,
+        pinned: sm.pinned,
       })
+      markerMeta.set(sm.id, { label: sm.label, color: sm.color, isSatellite: true })
     }
     const prbMarkers = this.probeLayer.projectMarkers(this.date, this.origin, this.camera, width, height)
     for (const pm of prbMarkers) {
-      markers.push({
+      let visible = pm.visible
+      if (visible && occluders.length > 0 && isPointOccluded(this.camera.position, { x: pm.wx, y: pm.wy, z: pm.wz }, occluders)) {
+        visible = false
+      }
+      declutterInputs.push({
         id: pm.id,
-        label: pm.label,
-        color: pm.color,
-        isProbe: true,
         x: pm.x,
         y: pm.y,
-        visible: pm.visible,
+        visible,
+        label: pm.label,
+        kind: 'probe',
+        priority: 520,
+        selected: pm.selected,
+        pinned: pm.pinned,
       })
+      markerMeta.set(pm.id, { label: pm.label, color: pm.color, isProbe: true })
     }
     const siteMarkers = this.surfaceMissionLayer.projectMarkers(this.camera, this.selected, width, height)
     for (const sm of siteMarkers) {
-      markers.push({
+      declutterInputs.push({
         id: sm.id,
-        label: sm.label,
-        color: sm.color,
-        isSurfaceMission: true,
         x: sm.x,
         y: sm.y,
         visible: sm.visible,
+        label: sm.label,
+        kind: 'surface-mission',
+        priority: sm.active ? 470 : 445,
+        selected: sm.selected,
       })
+      markerMeta.set(sm.id, { label: sm.label, color: sm.color, isSurfaceMission: true })
     }
     const launchMarkers = this.launchSiteLayer.projectMarkers(this.camera, this.selected, width, height)
     for (const lm of launchMarkers) {
-      markers.push({
+      declutterInputs.push({
         id: lm.id,
-        label: lm.label,
-        color: lm.color,
-        isLaunchSite: true,
         x: lm.x,
         y: lm.y,
         visible: lm.visible,
+        label: lm.label,
+        kind: 'launch-site',
+        priority: 460 + Math.min(lm.upcomingCount, 30),
+        selected: lm.selected,
       })
+      markerMeta.set(lm.id, { label: lm.label, color: lm.color, isLaunchSite: true })
     }
+
+    const decluttered = this.markerDeclutterer.declutter(declutterInputs, width, height)
+    const markers: ScreenMarker[] = decluttered.map(d => ({
+      ...markerMeta.get(d.id),
+      id: d.id,
+      x: d.x,
+      y: d.y,
+      visible: d.visible,
+      showPoint: d.showPoint,
+      showLabel: d.showLabel,
+      placement: d.placement,
+    }))
     this.onMarkers(markers)
   }
 

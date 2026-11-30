@@ -491,7 +491,7 @@ export function Sidebar({
                       <span className="body-icon" style={{ '--body-color': m.color } as CSSProperties} />
                       <span>
                         {m.name}
-                        <small>{bodyInfo[m.body].name} · {m.distanceKm ? `${m.distanceKm} km` : m.landedDate.slice(0, 4)}</small>
+                        <small>{bodyInfo[m.body].name} · {m.landedDate.slice(0, 4)}</small>
                       </span>
                       {selectedSurfaceMission?.id === m.id && <span className="row-active-mark" />}
                     </button>

@@ -47,8 +47,8 @@ export class LaunchSiteLayer {
     selectedBody: BodyId,
     width: number,
     height: number,
-  ): Array<{ id: string; x: number; y: number; visible: boolean; label: string; color: string }> {
-    const out: Array<{ id: string; x: number; y: number; visible: boolean; label: string; color: string }> = []
+  ): Array<{ id: string; x: number; y: number; visible: boolean; label: string; color: string; selected: boolean; upcomingCount: number }> {
+    const out: Array<{ id: string; x: number; y: number; visible: boolean; label: string; color: string; selected: boolean; upcomingCount: number }> = []
     if (!this.index) return out
 
     const earthR = radiusAu('earth')
@@ -62,7 +62,7 @@ export class LaunchSiteLayer {
       if (!shouldShow) continue
 
       if (!isSelected && camDist > earthR * 24) {
-        out.push({ id: site.id, x: 0, y: 0, visible: false, label: site.name, color: launchSiteColor(site) })
+        out.push({ id: site.id, x: 0, y: 0, visible: false, label: site.name, color: launchSiteColor(site), selected: isSelected, upcomingCount: site.upcomingCount })
         continue
       }
 
@@ -74,7 +74,7 @@ export class LaunchSiteLayer {
       // Backface hemisphere culling
       _toCam.copy(camera.position).sub(_worldPos).normalize()
       if (_worldNormal.dot(_toCam) < 0.02) {
-        out.push({ id: site.id, x: 0, y: 0, visible: false, label: site.name, color: launchSiteColor(site) })
+        out.push({ id: site.id, x: 0, y: 0, visible: false, label: site.name, color: launchSiteColor(site), selected: isSelected, upcomingCount: site.upcomingCount })
         continue
       }
 
@@ -87,6 +87,8 @@ export class LaunchSiteLayer {
         visible,
         label: site.upcomingCount > 0 ? `${site.name} (${site.upcomingCount})` : site.name,
         color: launchSiteColor(site),
+        selected: isSelected,
+        upcomingCount: site.upcomingCount,
       })
     }
     return out

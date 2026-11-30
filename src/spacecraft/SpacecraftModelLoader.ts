@@ -4,7 +4,7 @@ import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js'
 import { AU_KM } from './earthSatellites.ts'
 
 const dracoLoader = new DRACOLoader()
-dracoLoader.setDecoderPath(`${import.meta.env.BASE_URL}draco/`)
+dracoLoader.setDecoderPath(`${import.meta.env?.BASE_URL ?? '/'}draco/`)
 dracoLoader.setDecoderConfig({ type: 'wasm' })
 
 const gltfLoader = new GLTFLoader()

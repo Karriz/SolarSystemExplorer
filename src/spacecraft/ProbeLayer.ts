@@ -30,6 +30,31 @@ const _right = new THREE.Vector3()
 const _basis = new THREE.Matrix4()
 
 /**
+ * Compute a right-handed unit quaternion whose +Z axis aligns with `velocity`
+ * and whose +Y axis stays as close to ecliptic north (+Y) as possible.
+ * Returns false if `velocity` is near zero.
+ */
+export function orientQuaternionAlongVelocity(
+  velocity: { x: number; y: number; z: number },
+  target: THREE.Quaternion,
+): boolean {
+  _vel.set(velocity.x, velocity.y, velocity.z)
+  if (_vel.lengthSq() <= 1e-18) return false
+  _vel.normalize()
+  _up.set(0, 1, 0)
+  _right.crossVectors(_up, _vel)
+  if (_right.lengthSq() < 1e-6) {
+    _up.set(1, 0, 0)
+    _right.crossVectors(_up, _vel)
+  }
+  _right.normalize()
+  _up.crossVectors(_vel, _right).normalize()
+  _basis.makeBasis(_right, _up, _vel)
+  target.setFromRotationMatrix(_basis).normalize()
+  return true
+}
+
+/**
  * Renders active deep-space probes from baked JPL Horizons Hermite trajectories:
  * - Past (solid) and predicted future (dimmed) trajectory polylines anchored to
  *   each probe's center body (Sun, Earth, Mars, or Jupiter) in double precision
@@ -363,20 +388,7 @@ export class ProbeLayer {
           centerWorld.y + interp.offsetAu.y - sceneOrigin.y,
           centerWorld.z + interp.offsetAu.z - sceneOrigin.z,
         )
-        _vel.set(interp.velocityAuPerDay.x, interp.velocityAuPerDay.y, interp.velocityAuPerDay.z)
-        if (_vel.lengthSq() > 1e-18) {
-          _vel.normalize()
-          _up.set(0, 1, 0)
-          _right.crossVectors(_vel, _up)
-          if (_right.lengthSq() < 1e-6) {
-            _up.set(1, 0, 0)
-            _right.crossVectors(_vel, _up)
-          }
-          _right.normalize()
-          _up.crossVectors(_right, _vel).normalize()
-          _basis.makeBasis(_right, _up, _vel)
-          this.focusedGroup.quaternion.setFromRotationMatrix(_basis)
-        }
+        orientQuaternionAlongVelocity(interp.velocityAuPerDay, this.focusedGroup.quaternion)
       } else {
         this.focusedGroup.visible = false
       }
@@ -415,20 +427,21 @@ export class ProbeLayer {
     camera: THREE.PerspectiveCamera,
     width: number,
     height: number,
-  ): Array<{ id: string; x: number; y: number; visible: boolean; label: string; color: string }> {
-    const out: Array<{ id: string; x: number; y: number; visible: boolean; label: string; color: string }> = []
+  ): Array<{ id: string; x: number; y: number; wx: number; wy: number; wz: number; visible: boolean; label: string; color: string; selected: boolean; pinned: boolean }> {
+    const out: Array<{ id: string; x: number; y: number; wx: number; wy: number; wz: number; visible: boolean; label: string; color: string; selected: boolean; pinned: boolean }> = []
     if (!this.index) return out
     const jd = julianDate(date)
 
     for (const probe of this.index.probes) {
       const entry = this.tracks.get(probe.id)
       const isSelected = probe.id === this.selectedId
-      const showMarker = this.enabled || isSelected || Boolean(entry?.pinned)
+      const isPinned = Boolean(entry?.pinned)
+      const showMarker = this.enabled || isSelected || isPinned
       if (!showMarker) continue
 
       const interp = interpolateProbeOffset(probe, jd)
       if (!interp) {
-        out.push({ id: probe.id, x: 0, y: 0, visible: false, label: probe.name, color: probe.color })
+        out.push({ id: probe.id, x: 0, y: 0, wx: 0, wy: 0, wz: 0, visible: false, label: probe.name, color: probe.color, selected: isSelected, pinned: isPinned })
         continue
       }
       const centerWorld = this.bodyWorldPosition(probe.centerBody, date)
@@ -445,9 +458,14 @@ export class ProbeLayer {
         id: probe.id,
         x: (_tmpVec.x * 0.5 + 0.5) * width,
         y: (-_tmpVec.y * 0.5 + 0.5) * height,
+        wx,
+        wy,
+        wz,
         visible,
         label: probe.name,
         color: probe.color,
+        selected: isSelected,
+        pinned: isPinned,
       })
     }
     return out

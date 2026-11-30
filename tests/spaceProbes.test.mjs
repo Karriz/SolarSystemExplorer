@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import zlib from 'node:zlib'
+import * as THREE from 'three'
 import {
   SpaceProbeCatalogIndex,
   evaluateProbe,
   interpolateProbeOffset,
 } from '../src/spacecraft/spaceProbes.ts'
+import { orientQuaternionAlongVelocity } from '../src/spacecraft/ProbeLayer.ts'
 
 const gz = fs.readFileSync(new URL('../public/catalog/probes.json.gz', import.meta.url))
 const payload = JSON.parse(zlib.gunzipSync(gz).toString('utf8'))
@@ -89,6 +91,40 @@ const now = new Date('2026-11-30T12:00:00Z')
     const buf = fs.readFileSync(new URL(`../public/models/spacecraft/${info.file}`, import.meta.url))
     assert.equal(buf.readUInt32LE(0), 0x46546C67, `${id} invalid GLB magic`)
     assert.equal(buf.readUInt32LE(4), 2, `${id} invalid glTF version`)
+  }
+}
+
+// 8. Probe orientation stays a rigid right-handed rotation (no shear/skew) across Juno's full orbit
+{
+  const juno = index.byId.get('probe:-61')
+  assert.ok(juno && juno.modelId === 'juno', 'Juno should be present in probe catalog')
+  const q = new THREE.Quaternion()
+  const mat = new THREE.Matrix4()
+  const pos = new THREE.Vector3()
+  const scale = new THREE.Vector3(1, 1, 1)
+  const forward = new THREE.Vector3()
+  const velDir = new THREE.Vector3()
+  const xAxis = new THREE.Vector3()
+  const yAxis = new THREE.Vector3()
+  const zAxis = new THREE.Vector3()
+
+  // Test both Juno's real trajectory samples and degenerate polar velocity vectors
+  const testVelocities = [
+    ...juno.samples.map(s => ({ x: s[4], y: s[5], z: s[6] })),
+    { x: 0, y: 1, z: 0 },
+    { x: 0, y: -1, z: 0 },
+  ]
+  for (const v of testVelocities) {
+    assert.equal(orientQuaternionAlongVelocity(v, q), true)
+    assert.ok(Math.abs(q.length() - 1) < 1e-6, `Quaternion not unit length: ${q.length()}`)
+    mat.compose(pos, q, scale)
+    assert.ok(Math.abs(mat.determinant() - 1) < 1e-6, `Non-rigid transform det=${mat.determinant()}`)
+    mat.extractBasis(xAxis, yAxis, zAxis)
+    assert.ok(Math.abs(xAxis.length() - 1) < 1e-6 && Math.abs(yAxis.length() - 1) < 1e-6 && Math.abs(zAxis.length() - 1) < 1e-6)
+    assert.ok(Math.abs(xAxis.dot(yAxis)) < 1e-6 && Math.abs(yAxis.dot(zAxis)) < 1e-6 && Math.abs(xAxis.dot(zAxis)) < 1e-6)
+    velDir.set(v.x, v.y, v.z).normalize()
+    forward.set(0, 0, 1).applyQuaternion(q)
+    assert.ok(forward.dot(velDir) > 0.999999, `Forward axis misaligned with velocity: dot=${forward.dot(velDir)}`)
   }
 }
 

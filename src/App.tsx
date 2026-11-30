@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Info } from 'lucide-react'
 import { ExplorerScene, type OrbitFilter, type ScreenMarker } from './ExplorerScene'
 import { bodyInfo, bodyOrder, satelliteParents, type BodyId } from './ephemeris'
-import { bodiesByCategory, moonsOf } from './bodyRegistry'
+import { bodiesByCategory, bodyRegistry, moonsOf } from './bodyRegistry'
 import type { TerrainStatus } from './GlobeTerrainLayer'
 import { isTerrainBody, type TerrainBody } from './terrain'
 import type { RegionalMetrics } from './RegionalTerrainLayer'
@@ -102,6 +102,7 @@ export default function App() {
   const [speed, setSpeed] = useState(1)
   const [direction, setDirection] = useState<1 | -1>(1)
   const [showOrbits, setShowOrbits] = useState(true)
+  const [showLabels, setShowLabels] = useState(true)
   const [showBelts, setShowBelts] = useState(true)
   const [orbitFilter, setOrbitFilter] = useState<OrbitFilter>({ planets: true, dwarfPlanets: true, moons: true, smallBodies: false })
   const [collapsedParents, setCollapsedParents] = useState<Partial<Record<BodyId, boolean>>>(() => {
@@ -267,11 +268,23 @@ export default function App() {
     const explorer = new ExplorerScene(
       canvasRef.current,
       (markers: ScreenMarker[]) => {
+        const seen = new Set<string>()
         for (const marker of markers) {
+          seen.add(marker.id)
           const element = markerRefs.current[marker.id]
           if (!element) continue
           element.style.visibility = marker.visible ? 'visible' : 'hidden'
-          if (marker.visible) element.style.transform = `translate3d(${marker.x - 12}px, ${marker.y - 12}px, 0)`
+          if (marker.visible) {
+            element.style.transform = `translate3d(${marker.x - 12}px, ${marker.y - 12}px, 0)`
+            element.dataset.placement = marker.placement
+            element.classList.toggle('label-hidden', !marker.showLabel)
+            element.classList.toggle('point-hidden', !marker.showPoint)
+          }
+        }
+        for (const [id, element] of Object.entries(markerRefs.current)) {
+          if (element && !seen.has(id)) {
+            element.style.visibility = 'hidden'
+          }
         }
       },
       status => setTerrainStatuses(previous => ({ ...previous, [status.body]: status })),
@@ -364,6 +377,9 @@ export default function App() {
         event.preventDefault()
         setSidebarOpen(true)
         requestAnimationFrame(() => searchInputRef.current?.focus())
+      } else if ((event.key === 'l' || event.key === 'L') && !isEditable && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        event.preventDefault()
+        setShowLabels(v => !v)
       } else if (event.code === 'Space' && !isEditable && tag !== 'BUTTON') {
         event.preventDefault()
         setRangeEnded(false)
@@ -639,6 +655,7 @@ export default function App() {
 
       <TopToolbar
         sidebarOpen={sidebarOpen}
+        showLabels={showLabels}
         showOrbits={showOrbits}
         orbitFilter={orbitFilter}
         showBelts={showBelts}
@@ -651,6 +668,7 @@ export default function App() {
         showLaunchSites={showLaunchSites}
         onToggleSidebar={() => setSidebarOpen(o => !o)}
         onOverview={() => goOverview(true)}
+        onToggleLabels={() => setShowLabels(v => !v)}
         onToggleOrbits={() => { sceneRef.current?.setOrbits(!showOrbits); setShowOrbits(!showOrbits) }}
         onToggleOrbitGroup={toggleOrbitGroup}
         onToggleBelts={() => { const next = !showBelts; setShowBelts(next); sceneRef.current?.setBelts(next) }}
@@ -723,39 +741,48 @@ export default function App() {
         onToggleShowAllMoons={toggleShowAllMoons}
       />
 
-      <div className="marker-layer" ref={markerLayerRef}>
-        {bodyOrder.map(id => (
-          <button key={id} type="button" ref={element => { markerRefs.current[id] = element }} className={`marker ${!selectedCatalog && !selectedSatellite && !selectedProbe && selected === id ? 'selected' : ''} marker-${id}`} onClick={() => choose(id)} aria-label={`Focus ${bodyInfo[id].name}`}>
-            <span className="marker-point" style={{ '--body-color': bodyInfo[id].color } as CSSProperties} />
-            <span className="marker-label">{bodyInfo[id].name}</span>
-          </button>
-        ))}
+      <div className={`marker-layer ${showLabels ? '' : 'markers-hidden'}`} ref={markerLayerRef}>
+        {bodyOrder.map(id => {
+          const cat = bodyRegistry[id].category
+          const tierClass =
+            cat === 'star' || cat === 'planet'
+              ? 'marker-tier-primary'
+              : cat === 'dwarf-planet' || cat === 'moon'
+                ? 'marker-tier-secondary'
+                : 'marker-kind-small'
+          return (
+            <button key={id} type="button" ref={element => { markerRefs.current[id] = element }} className={`marker ${tierClass} ${!selectedCatalog && !selectedSatellite && !selectedProbe && !selectedSurfaceMission && !selectedLaunchSite && selected === id ? 'selected' : ''} marker-${id}`} onClick={() => choose(id)} aria-label={`Focus ${bodyInfo[id].name}`}>
+              <span className="marker-point" style={{ '--body-color': bodyInfo[id].color } as CSSProperties} />
+              <span className="marker-label">{bodyInfo[id].name}</span>
+            </button>
+          )
+        })}
         {dynamicMarkersList.map(body => (
-          <button key={body.id} type="button" ref={element => { markerRefs.current[body.id] = element }} className={`marker ${selectedCatalog?.id === body.id ? 'selected' : ''}`} onClick={() => chooseCatalog(body)} aria-label={`Focus ${body.label}`}>
+          <button key={body.id} type="button" ref={element => { markerRefs.current[body.id] = element }} className={`marker marker-kind-small ${selectedCatalog?.id === body.id ? 'selected' : ''}`} onClick={() => chooseCatalog(body)} aria-label={`Focus ${body.label}`}>
             <span className="marker-point" style={{ '--body-color': body.color } as CSSProperties} />
             <span className="marker-label">{body.label}</span>
           </button>
         ))}
         {satelliteMarkersList.map(sat => (
-          <button key={sat.id} type="button" ref={element => { markerRefs.current[sat.id] = element }} className={`marker ${selectedSatellite?.id === sat.id ? 'selected' : ''}`} onClick={() => chooseSatellite(sat)} aria-label={`Focus ${sat.name}`}>
+          <button key={sat.id} type="button" ref={element => { markerRefs.current[sat.id] = element }} className={`marker marker-kind-craft ${selectedSatellite?.id === sat.id ? 'selected' : ''}`} onClick={() => chooseSatellite(sat)} aria-label={`Focus ${sat.name}`}>
             <span className="marker-point" style={{ '--body-color': sat.color } as CSSProperties} />
             <span className="marker-label">{sat.name}</span>
           </button>
         ))}
         {probeMarkersList.map(probe => (
-          <button key={probe.id} type="button" ref={element => { markerRefs.current[probe.id] = element }} className={`marker ${selectedProbe?.id === probe.id ? 'selected' : ''}`} onClick={() => chooseProbe(probe)} aria-label={`Focus ${probe.name}`}>
+          <button key={probe.id} type="button" ref={element => { markerRefs.current[probe.id] = element }} className={`marker marker-kind-craft ${selectedProbe?.id === probe.id ? 'selected' : ''}`} onClick={() => chooseProbe(probe)} aria-label={`Focus ${probe.name}`}>
             <span className="marker-point" style={{ '--body-color': probe.color } as CSSProperties} />
             <span className="marker-label">{probe.name}</span>
           </button>
         ))}
         {surfaceMarkersList.map(m => (
-          <button key={m.id} type="button" ref={element => { markerRefs.current[m.id] = element }} className={`marker ${selectedSurfaceMission?.id === m.id ? 'selected' : ''}`} onClick={() => chooseSurfaceMission(m)} aria-label={`Focus ${m.name}`}>
+          <button key={m.id} type="button" ref={element => { markerRefs.current[m.id] = element }} className={`marker marker-kind-surface ${selectedSurfaceMission?.id === m.id ? 'selected' : ''}`} onClick={() => chooseSurfaceMission(m)} aria-label={`Focus ${m.name}`}>
             <span className="marker-point" style={{ '--body-color': m.color } as CSSProperties} />
             <span className="marker-label">{m.name}</span>
           </button>
         ))}
         {launchMarkersList.map(site => (
-          <button key={site.id} type="button" ref={element => { markerRefs.current[site.id] = element }} className={`marker ${selectedLaunchSite?.id === site.id ? 'selected' : ''}`} onClick={() => chooseLaunchSite(site)} aria-label={`Focus ${site.name}`}>
+          <button key={site.id} type="button" ref={element => { markerRefs.current[site.id] = element }} className={`marker marker-kind-launch ${selectedLaunchSite?.id === site.id ? 'selected' : ''}`} onClick={() => chooseLaunchSite(site)} aria-label={`Focus ${site.name}`}>
             <span className="marker-point" style={{ '--body-color': launchSiteColor(site) } as CSSProperties} />
             <span className="marker-label">{site.upcomingCount > 0 ? `${site.name} (${site.upcomingCount})` : site.name}</span>
           </button>

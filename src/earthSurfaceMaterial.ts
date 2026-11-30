@@ -145,11 +145,15 @@ export function configureEarthSurfaceMaterial(material: THREE.Material, state: S
       vec3 earthCityLights=vec3(0.0);
       if(earthNightReady>0.5) {
         float earthNightFactor=smoothstep(0.08,-0.14,dot(earthDir,normalize(earthSunDir)));
-        if(earthNightFactor>0.001) {
+        // Fade out orbital night lights as the camera descends into the 3D
+        // road and building range so local streetlamps and lit windows take over.
+        float closeFade=smoothstep(8000.0,22000.0,vEarthDistance);
+        if(earthNightFactor>0.001 && closeFade>0.001) {
           vec3 cityTex=textureGrad(earthNightMap,earthGlobalUv,earthGlobalDx,earthGlobalDy).rgb;
           // Peak near low orbit, then ease off from high orbit so the whole night
           // side doesn't read as an over-saturated glow from far away.
           float orbitScale=mix(0.35,0.9,smoothstep(15000.0,120000.0,vEarthDistance))
+            *closeFade
             *mix(1.0,0.6,smoothstep(2.0e6,4.0e7,vEarthDistance));
           earthCityLights=cityTex*(earthNightFactor*orbitScale*1.65)*(1.0-earthWater*0.85);
         }
@@ -158,6 +162,6 @@ export function configureEarthSurfaceMaterial(material: THREE.Material, state: S
     shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
       totalEmissiveRadiance+=earthCityLights;`)
   }
-  material.customProgramCacheKey = () => `${previousKey}/earth-coverage-v7/${binding ? 'patch' : 'global'}`
+  material.customProgramCacheKey = () => `${previousKey}/earth-coverage-v8/${binding ? 'patch' : 'global'}`
   return shade
 }

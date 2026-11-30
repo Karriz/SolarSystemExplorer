@@ -11,6 +11,7 @@ import type { SatelliteCategoryFilter } from '../spacecraft/SatelliteLayer'
 
 export type TopToolbarProps = {
   sidebarOpen: boolean
+  showLabels: boolean
   showOrbits: boolean
   orbitFilter: OrbitFilter
   showBelts: boolean
@@ -23,6 +24,7 @@ export type TopToolbarProps = {
   showLaunchSites: boolean
   onToggleSidebar: () => void
   onOverview: () => void
+  onToggleLabels: () => void
   onToggleOrbits: () => void
   onToggleOrbitGroup: (group: keyof OrbitFilter) => void
   onToggleBelts: () => void
@@ -63,6 +65,7 @@ function ToggleRow({
 
 export function TopToolbar({
   sidebarOpen,
+  showLabels,
   showOrbits,
   orbitFilter,
   showBelts,
@@ -75,6 +78,7 @@ export function TopToolbar({
   showLaunchSites,
   onToggleSidebar,
   onOverview,
+  onToggleLabels,
   onToggleOrbits,
   onToggleOrbitGroup,
   onToggleBelts,
@@ -106,6 +110,7 @@ export function TopToolbar({
   }, [openMenu])
 
   const activeLayerCount =
+    (showLabels ? 1 : 0) +
     (showOrbits ? 1 : 0) +
     (showBelts ? 1 : 0) +
     (showSatellites ? 1 : 0) +
@@ -184,7 +189,8 @@ export function TopToolbar({
           </div>
 
           <div className="popover-section">
-            <div className="popover-heading">Environment</div>
+            <div className="popover-heading">Display</div>
+            <ToggleRow label="Labels & markers" checked={showLabels} onToggle={onToggleLabels} />
             <ToggleRow label="Asteroid & Kuiper belts" checked={showBelts} onToggle={onToggleBelts} />
           </div>
 
@@ -241,6 +247,7 @@ export function TopToolbar({
             <div className="shortcut-row"><span>Look / tilt</span><kbd>Right drag</kbd></div>
             <div className="shortcut-row"><span>Zoom</span><kbd>Scroll</kbd></div>
             <div className="shortcut-row"><span>Play / pause</span><kbd>Space</kbd></div>
+            <div className="shortcut-row"><span>Toggle labels</span><kbd>L</kbd></div>
             <div className="shortcut-row"><span>Search</span><kbd>/</kbd></div>
           </div>
           <div className="popover-section">

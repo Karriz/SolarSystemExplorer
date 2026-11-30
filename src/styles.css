@@ -838,6 +838,15 @@ summary:focus-visible {
   inset: 0;
   z-index: 6;
   pointer-events: none;
+  transition: opacity 160ms ease;
+}
+
+.marker-layer.markers-hidden {
+  opacity: 0;
+}
+
+.marker-layer.markers-hidden .marker {
+  pointer-events: none;
 }
 
 .marker {
@@ -848,22 +857,54 @@ summary:focus-visible {
   visibility: hidden;
   display: flex;
   align-items: center;
-  gap: 8px;
   transform: translate3d(-1000px, -1000px, 0);
   will-change: transform;
   width: 24px;
   height: 24px;
   border: 0;
   background: transparent;
-  color: #c0d8e2;
+  color: rgba(206, 226, 238, 0.92);
   padding: 0;
   white-space: nowrap;
-  text-shadow: 0 1px 8px #06111b;
+  cursor: pointer;
+  z-index: 1;
+  text-shadow: 0 1px 6px rgba(4, 11, 20, 0.95), 0 0 2px rgba(4, 11, 20, 0.9);
+}
+
+.marker-tier-primary {
+  z-index: 3;
+}
+
+.marker-tier-secondary {
+  color: rgba(188, 212, 226, 0.84);
+  z-index: 2;
+}
+
+.marker-kind-small {
+  color: rgba(176, 200, 216, 0.78);
+}
+
+.marker-kind-craft {
+  color: rgba(204, 226, 240, 0.88);
+  z-index: 2;
+}
+
+.marker-kind-surface,
+.marker-kind-launch {
+  color: rgba(212, 230, 242, 0.9);
+  z-index: 2;
 }
 
 .marker:hover,
+.marker:focus-visible {
+  color: #fff;
+  z-index: 24;
+  outline: none;
+}
+
 .marker.selected {
   color: #fff;
+  z-index: 15;
 }
 
 .marker-point {
@@ -873,20 +914,134 @@ summary:focus-visible {
   transform: translate(-50%, -50%);
   width: 7px;
   height: 7px;
-  border: 1px solid #fff;
+  border: 1px solid rgba(255, 255, 255, 0.85);
   border-radius: 50%;
   background: var(--body-color);
-  box-shadow: 0 0 0 5px color-mix(in srgb, var(--body-color), transparent 83%), 0 0 13px var(--body-color);
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--body-color), transparent 84%), 0 0 8px color-mix(in srgb, var(--body-color), transparent 38%);
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+.marker-tier-secondary .marker-point {
+  width: 5px;
+  height: 5px;
+  border-color: rgba(255, 255, 255, 0.65);
+  box-shadow: 0 0 5px color-mix(in srgb, var(--body-color), transparent 45%);
+}
+
+.marker-kind-small .marker-point {
+  width: 4.5px;
+  height: 4.5px;
+  border-color: rgba(255, 255, 255, 0.55);
+  box-shadow: 0 0 4px color-mix(in srgb, var(--body-color), transparent 55%);
+}
+
+.marker-kind-craft .marker-point {
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 1px;
+  transform: translate(-50%, -50%) rotate(45deg);
+  border-color: rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--body-color), transparent 40%);
+}
+
+.marker-kind-surface .marker-point {
+  width: 6px;
+  height: 6px;
+  background: rgba(6, 17, 27, 0.86);
+  border: 1.5px solid var(--body-color);
+  box-shadow: 0 0 5px rgba(0, 0, 0, 0.7);
+}
+
+.marker-kind-launch .marker-point {
+  width: 6px;
+  height: 6px;
+  border-radius: 1.5px;
+  border-color: rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 0 1px rgba(6, 17, 27, 0.75), 0 0 6px color-mix(in srgb, var(--body-color), transparent 45%);
+}
+
+.marker:hover .marker-point,
+.marker.selected .marker-point {
+  border-color: #fff;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--body-color), transparent 72%), 0 0 10px var(--body-color);
+}
+
+.marker.point-hidden .marker-point {
+  display: none;
 }
 
 .marker-label {
   position: absolute;
-  left: 26px;
+  left: 19px;
   top: 50%;
   transform: translateY(-50%);
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.02em;
+  line-height: 1.2;
+  transition: opacity 140ms ease, color 120ms ease;
+}
+
+.marker[data-placement='left'] .marker-label {
+  left: auto;
+  right: 19px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.marker[data-placement='top'] .marker-label {
+  left: 50%;
+  top: auto;
+  bottom: 19px;
+  transform: translateX(-50%);
+}
+
+.marker[data-placement='bottom'] .marker-label {
+  left: 50%;
+  top: 19px;
+  transform: translateX(-50%);
+}
+
+.marker.point-hidden .marker-label {
+  left: 50%;
+  right: auto;
+  top: 50%;
+  bottom: auto;
+  transform: translate(-50%, -50%);
+  padding: 2px 6px;
+}
+
+.marker-tier-secondary .marker-label {
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.marker-kind-small .marker-label,
+.marker-kind-surface .marker-label,
+.marker-kind-launch .marker-label {
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.marker-kind-craft .marker-label {
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.marker.label-hidden .marker-label {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.marker.label-hidden:hover .marker-label,
+.marker.label-hidden:focus-visible .marker-label {
+  opacity: 1;
+  color: #fff;
+  background: rgba(7, 17, 29, 0.88);
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid rgba(170, 210, 238, 0.24);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
 }
 
 .marker.selected .marker-label {
@@ -894,26 +1049,19 @@ summary:focus-visible {
   font-weight: 700;
 }
 
-.marker-moon .marker-label {
-  font-size: 10px;
-}
-
 .marker-earth {
   z-index: 4;
 }
 
 .marker-earth .marker-point {
-  width: 9px;
-  height: 9px;
-  box-shadow: 0 0 0 6px rgba(91, 157, 218, 0.23), 0 0 16px #5b9dda;
+  width: 8px;
+  height: 8px;
+  box-shadow: 0 0 0 3px rgba(91, 157, 218, 0.24), 0 0 11px rgba(91, 157, 218, 0.75);
 }
 
 .marker-earth .marker-label {
-  color: #e9f6fa;
+  color: #eaf6ff;
   font-weight: 700;
-  background: rgba(7, 21, 34, 0.72);
-  padding: 2px 6px;
-  border-radius: 4px;
 }
 
 /* ---------- Right Floating Inspector Card ---------- */

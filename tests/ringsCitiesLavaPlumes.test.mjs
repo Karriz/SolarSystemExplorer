@@ -76,6 +76,7 @@ test('Earth night-lights WebP asset matches checksum and Earth shader integrates
   mat.onBeforeCompile(shader, {})
   assert.ok(shader.fragmentShader.includes('earthNightMap'))
   assert.ok(shader.fragmentShader.includes('earthCityLights'))
+  assert.ok(shader.fragmentShader.includes('float closeFade=smoothstep(8000.0,22000.0,vEarthDistance);'))
   assert.ok(shader.fragmentShader.includes('float atmEarthCloudDensity('))
   assert.ok(shader.fragmentShader.includes('atmEarthCloudDensity(atmSurfacePoint, 1000.0)'))
   const declIdx = shader.fragmentShader.indexOf('vec3 atmSurfacePoint')

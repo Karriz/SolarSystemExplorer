@@ -189,12 +189,13 @@ export class SurfaceMissionLayer {
     selectedBody: BodyId,
     width: number,
     height: number,
-  ): Array<{ id: string; x: number; y: number; visible: boolean; label: string; color: string }> {
-    const out: Array<{ id: string; x: number; y: number; visible: boolean; label: string; color: string }> = []
+  ): Array<{ id: string; x: number; y: number; visible: boolean; label: string; color: string; selected: boolean; active: boolean }> {
+    const out: Array<{ id: string; x: number; y: number; visible: boolean; label: string; color: string; selected: boolean; active: boolean }> = []
     if (!this.index) return out
 
     for (const mission of this.index.missions) {
       const isSelected = mission.id === this.selectedId
+      const isActive = mission.status === 'active'
       const host = this.bodies.get(mission.body)
       if (!host) continue
       const bodyR = radiusAu(mission.body)
@@ -205,7 +206,7 @@ export class SurfaceMissionLayer {
 
       // Only show markers once the body itself is reasonably visible on screen
       if (!isSelected && camDist > bodyR * 24) {
-        out.push({ id: mission.id, x: 0, y: 0, visible: false, label: mission.name, color: mission.color })
+        out.push({ id: mission.id, x: 0, y: 0, visible: false, label: mission.name, color: mission.color, selected: isSelected, active: isActive })
         continue
       }
 
@@ -217,7 +218,7 @@ export class SurfaceMissionLayer {
       // Backface hemisphere culling so far-side landing sites don't float through the planet
       _toCam.copy(camera.position).sub(_worldPos).normalize()
       if (_worldNormal.dot(_toCam) < 0.02) {
-        out.push({ id: mission.id, x: 0, y: 0, visible: false, label: mission.name, color: mission.color })
+        out.push({ id: mission.id, x: 0, y: 0, visible: false, label: mission.name, color: mission.color, selected: isSelected, active: isActive })
         continue
       }
 
@@ -230,6 +231,8 @@ export class SurfaceMissionLayer {
         visible,
         label: mission.name,
         color: mission.color,
+        selected: isSelected,
+        active: isActive,
       })
     }
     return out

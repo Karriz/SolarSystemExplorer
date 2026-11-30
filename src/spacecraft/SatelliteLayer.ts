@@ -406,35 +406,40 @@ export class SatelliteLayer {
     camera: THREE.PerspectiveCamera,
     width: number,
     height: number,
-  ): Array<{ id: string; x: number; y: number; visible: boolean; label: string; color: string }> {
-    const out: Array<{ id: string; x: number; y: number; visible: boolean; label: string; color: string }> = []
+  ): Array<{ id: string; x: number; y: number; wx: number; wy: number; wz: number; visible: boolean; label: string; color: string; selected: boolean; pinned: boolean }> {
+    const out: Array<{ id: string; x: number; y: number; wx: number; wy: number; wz: number; visible: boolean; label: string; color: string; selected: boolean; pinned: boolean }> = []
     if (!this.index) return out
     const inWindow = this.index.isDateNearEpoch(date)
 
     for (const [id, entry] of this.activeOrbits) {
       const isSelected = id === this.selectedId
+      const isPinned = Boolean(entry.pinned)
       if (!inWindow && !isSelected) {
-        out.push({ id, x: 0, y: 0, visible: false, label: entry.sat.name, color: entry.sat.color })
+        out.push({ id, x: 0, y: 0, wx: 0, wy: 0, wz: 0, visible: false, label: entry.sat.name, color: entry.sat.color, selected: isSelected, pinned: isPinned })
         continue
       }
       const off = satelliteOffsetAu(entry.sat, date)
       if (!off) {
-        out.push({ id, x: 0, y: 0, visible: false, label: entry.sat.name, color: entry.sat.color })
+        out.push({ id, x: 0, y: 0, wx: 0, wy: 0, wz: 0, visible: false, label: entry.sat.name, color: entry.sat.color, selected: isSelected, pinned: isPinned })
         continue
       }
-      _tmpVec.set(
-        earthWorldPos.x + off.x - sceneOrigin.x,
-        earthWorldPos.y + off.y - sceneOrigin.y,
-        earthWorldPos.z + off.z - sceneOrigin.z,
-      ).project(camera)
+      const wx = earthWorldPos.x + off.x - sceneOrigin.x
+      const wy = earthWorldPos.y + off.y - sceneOrigin.y
+      const wz = earthWorldPos.z + off.z - sceneOrigin.z
+      _tmpVec.set(wx, wy, wz).project(camera)
       const visible = _tmpVec.z > -1 && _tmpVec.z < 1 && Math.abs(_tmpVec.x) <= 1.05 && Math.abs(_tmpVec.y) <= 1.05
       out.push({
         id,
         x: (_tmpVec.x * 0.5 + 0.5) * width,
         y: (-_tmpVec.y * 0.5 + 0.5) * height,
+        wx,
+        wy,
+        wz,
         visible,
         label: entry.sat.name,
         color: entry.sat.color,
+        selected: isSelected,
+        pinned: isPinned,
       })
     }
     return out
