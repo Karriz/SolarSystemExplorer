@@ -9,5 +9,81 @@
   "sha256": "0e3859d09d0bb813746a7fe02e4d56e6005af6cea905ec5809c6c9880c1e5b15",
   "source": "NASA/JPL Small-Body Database (SBDB) Query API",
   "url": "https://ssd-api.jpl.nasa.gov/sbdb_query.api",
-  "limitations": "Orbits use osculating J2000 ecliptic elements from JPL SBDB; sizes/albedos/spectral colors come from SBDB measurements where flagged and dynamical-region priors otherwise. 3D shapes for catalog-only entries are deterministically generated from SPK-ID, size, and spin period."
+  "limitations": "Orbits use osculating J2000 ecliptic elements from JPL SBDB; sizes/albedos/spectral colors come from SBDB measurements where flagged and dynamical-region priors otherwise. 3D shapes for catalog-only entries are deterministically generated from SPK-ID, size, and spin period.",
+  "satellites": {
+    "file": "satellites.json.gz",
+    "schema": 1,
+    "count": 1093,
+    "counts": {
+      "station": 14,
+      "science": 45,
+      "weather": 75,
+      "earth-obs": 164,
+      "navigation": 154,
+      "geo": 497,
+      "notable": 144
+    },
+    "groups": [
+      "stations",
+      "science",
+      "weather",
+      "resource",
+      "gnss",
+      "geo",
+      "visual"
+    ],
+    "generatedAt": "2026-11-30T12:41:18.131705Z",
+    "epochMedianIso": "2026-11-30T02:49:53.415840Z",
+    "bytes": 61276,
+    "sha256": "f6c02fd9a11b708d1cc0ecb6d812abe81eb2712276f65cba370008450844a705",
+    "source": "CelesTrak GP (CCSDS OMM)",
+    "url": "https://celestrak.org/NORAD/elements/"
+  },
+  "satelliteConstellations": {
+    "file": "satellites-constellations.json.gz",
+    "schema": 1,
+    "count": 1677,
+    "counts": {
+      "starlink": 0,
+      "oneweb": 651,
+      "kuiper": 427,
+      "qianfan": 275,
+      "constellations": 324
+    },
+    "groups": [
+      "oneweb",
+      "kuiper",
+      "qianfan",
+      "iridium-NEXT",
+      "planet",
+      "spire",
+      "globalstar",
+      "orbcomm"
+    ],
+    "generatedAt": "2026-11-30T12:41:18.164224Z",
+    "epochMedianIso": "2026-11-29T15:53:10.119552Z",
+    "bytes": 87731,
+    "sha256": "09323ccdb5f036405f28744988ef633d3f8ce3d61df8d666fb9400015da1920d",
+    "source": "CelesTrak GP (CCSDS OMM)",
+    "url": "https://celestrak.org/NORAD/elements/"
+  },
+  "probes": {
+    "file": "probes.json.gz",
+    "schema": 1,
+    "count": 27,
+    "generatedAt": "2026-11-30T13:26:50.574783Z",
+    "bytes": 468798,
+    "sha256": "05331e07ab796790cc8d86281b97a242c155bc34fe056eb85a24310b0cb1dcc1",
+    "source": "NASA/JPL Horizons (J2000 Ecliptic State Vectors)",
+    "url": "https://ssd.jpl.nasa.gov/horizons/"
+  },
+  "surfaceMissions": {
+    "file": "surface-missions.json.gz",
+    "schema": 1,
+    "count": 33,
+    "generatedAt": "2026-11-30T13:38:54.724090Z",
+    "bytes": 9990,
+    "sha256": "20dd8e5af6e7c1778670144e016a62ed7b123598d2376fd451b75f1bbf91b1d1",
+    "source": "NASA/JPL MMGIS, LROC/USGS, ESA, JAXA, CNSA, ISRO"
+  }
 }

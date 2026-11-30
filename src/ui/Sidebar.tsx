@@ -3,6 +3,21 @@ import { ChevronDown, ChevronRight, Search, X } from 'lucide-react'
 import { bodiesByCategory } from '../bodyRegistry'
 import { bodyInfo, bodyOrder, type BodyId } from '../ephemeris'
 import type { CatalogSmallBody, MinorMoonCatalogIndex, SmallBodyCatalogIndex } from '../SmallBodyCatalog'
+import {
+  CORE_SATELLITE_CATEGORIES,
+  OPT_IN_SATELLITE_CATEGORIES,
+  SATELLITE_CATEGORY_META,
+  type EarthSatellite,
+  type EarthSatelliteCatalogIndex,
+  type SatelliteCategory,
+} from '../spacecraft/earthSatellites'
+import {
+  PROBE_CATEGORY_META,
+  type SpaceProbe,
+  type SpaceProbeCatalogIndex,
+} from '../spacecraft/spaceProbes'
+import type { SurfaceMission, SurfaceMissionCatalogIndex } from '../spacecraft/surfaceMissions'
+import type { SatelliteCategoryFilter } from '../spacecraft/SatelliteLayer'
 import { BodyGroup } from './BodyGroup'
 import { radiusLabel } from './format'
 
@@ -10,13 +25,29 @@ export type SidebarProps = {
   open: boolean
   selected: BodyId
   selectedCatalog: CatalogSmallBody | null
+  selectedSatellite: EarthSatellite | null
+  selectedProbe: SpaceProbe | null
+  selectedSurfaceMission: SurfaceMission | null
   pinnedCatalog: CatalogSmallBody[]
+  pinnedSatellites: EarthSatellite[]
+  pinnedProbes: SpaceProbe[]
   query: string
   searchOpen: boolean
   catalogIndex: SmallBodyCatalogIndex | null
   catalogState: 'idle' | 'loading' | 'ready' | 'error'
   minorMoonIndex: MinorMoonCatalogIndex | null
   minorMoonState: 'idle' | 'loading' | 'ready' | 'error'
+  satelliteIndex: EarthSatelliteCatalogIndex | null
+  satelliteState: 'idle' | 'loading' | 'ready' | 'error'
+  constellationState: 'idle' | 'loading' | 'ready' | 'error'
+  probeIndex: SpaceProbeCatalogIndex | null
+  probeState: 'idle' | 'loading' | 'ready' | 'error'
+  surfaceMissionIndex: SurfaceMissionCatalogIndex | null
+  surfaceMissionState: 'idle' | 'loading' | 'ready' | 'error'
+  showSatellites: boolean
+  showProbes: boolean
+  showSurfaceMissions: boolean
+  satelliteCategories: SatelliteCategoryFilter
   collapsedParents: Partial<Record<BodyId, boolean>>
   collapsedGroups: Record<string, boolean>
   showAllMoons: Partial<Record<BodyId, boolean>>
@@ -24,9 +55,20 @@ export type SidebarProps = {
   onQueryChange: (q: string) => void
   onSearchOpenChange: (open: boolean) => void
   onEnsureCatalogLoaded: () => void
+  onEnsureSatellitesLoaded: () => void
+  onEnsureProbesLoaded: () => void
+  onEnsureSurfaceMissionsLoaded: () => void
   onChoose: (id: BodyId) => void
   onChooseCatalog: (body: CatalogSmallBody) => void
+  onChooseSatellite: (sat: EarthSatellite) => void
+  onChooseProbe: (probe: SpaceProbe) => void
+  onChooseSurfaceMission: (mission: SurfaceMission) => void
   onTogglePinCatalog: (body: CatalogSmallBody) => void
+  onTogglePinSatellite: (sat: EarthSatellite) => void
+  onToggleSatellites: () => void
+  onToggleProbes: () => void
+  onToggleSurfaceMissions: () => void
+  onToggleSatelliteCategory: (cat: SatelliteCategory) => void
   onToggleParentMoons: (id: BodyId) => void
   onToggleGroup: (key: string) => void
   onToggleShowAllMoons: (id: BodyId) => void
@@ -36,13 +78,29 @@ export function Sidebar({
   open,
   selected,
   selectedCatalog,
+  selectedSatellite,
+  selectedProbe,
+  selectedSurfaceMission,
   pinnedCatalog,
+  pinnedSatellites,
+  pinnedProbes,
   query,
   searchOpen,
   catalogIndex,
   catalogState,
   minorMoonIndex,
   minorMoonState,
+  satelliteIndex,
+  satelliteState,
+  constellationState,
+  probeIndex,
+  probeState,
+  surfaceMissionIndex,
+  surfaceMissionState,
+  showSatellites,
+  showProbes,
+  showSurfaceMissions,
+  satelliteCategories,
   collapsedParents,
   collapsedGroups,
   showAllMoons,
@@ -50,9 +108,20 @@ export function Sidebar({
   onQueryChange,
   onSearchOpenChange,
   onEnsureCatalogLoaded,
+  onEnsureSatellitesLoaded,
+  onEnsureProbesLoaded,
+  onEnsureSurfaceMissionsLoaded,
   onChoose,
   onChooseCatalog,
+  onChooseSatellite,
+  onChooseProbe,
+  onChooseSurfaceMission,
   onTogglePinCatalog,
+  onTogglePinSatellite,
+  onToggleSatellites,
+  onToggleProbes,
+  onToggleSurfaceMissions,
+  onToggleSatelliteCategory,
   onToggleParentMoons,
   onToggleGroup,
   onToggleShowAllMoons,
@@ -75,10 +144,30 @@ export function Sidebar({
     return minorMoonIndex.search(query, 8)
   }, [minorMoonIndex, query])
 
+  const satelliteResults = useMemo(() => {
+    if (!satelliteIndex || !query.trim()) return []
+    return satelliteIndex.search(query, 8)
+  }, [satelliteIndex, query])
+
+  const probeResults = useMemo(() => {
+    if (!probeIndex || !query.trim()) return []
+    return probeIndex.search(query, 8)
+  }, [probeIndex, query])
+
+  const surfaceResults = useMemo(() => {
+    if (!surfaceMissionIndex || !query.trim()) return []
+    return surfaceMissionIndex.search(query, 8)
+  }, [surfaceMissionIndex, query])
+
   const catalogResults = useMemo(() => {
     if (!catalogIndex || !query.trim()) return []
     return catalogIndex.search(query, 10)
   }, [catalogIndex, query])
+
+  const featuredSatellites = useMemo(() => satelliteIndex?.featured().slice(0, 12) ?? [], [satelliteIndex])
+  const satellitesExpanded = !collapsedGroups['earth-satellites']
+  const probesExpanded = !collapsedGroups['space-probes']
+  const surfaceExpanded = !collapsedGroups['surface-missions']
 
   return (
     <aside className={`sidebar ${open ? 'open' : ''}`}>
@@ -89,14 +178,17 @@ export function Sidebar({
       <div className="search-wrap">
         <Search size={18} />
         <input
-          aria-label="Search celestial bodies"
-          placeholder="Search planets, 450+ moons, 30k+ asteroids..."
+          aria-label="Search celestial bodies and spacecraft"
+          placeholder="Search planets, probes, rovers, satellites..."
           value={query}
-          onFocus={() => { onSearchOpenChange(true); onEnsureCatalogLoaded() }}
-          onChange={e => { onQueryChange(e.target.value); onSearchOpenChange(true); onEnsureCatalogLoaded() }}
+          onFocus={() => { onSearchOpenChange(true); onEnsureCatalogLoaded(); onEnsureSatellitesLoaded(); onEnsureProbesLoaded(); onEnsureSurfaceMissionsLoaded() }}
+          onChange={e => { onQueryChange(e.target.value); onSearchOpenChange(true); onEnsureCatalogLoaded(); onEnsureSatellitesLoaded(); onEnsureProbesLoaded(); onEnsureSurfaceMissionsLoaded() }}
           onKeyDown={e => {
             if (e.key === 'Enter') {
               if (results[0]) onChoose(results[0])
+              else if (probeResults[0]) onChooseProbe(probeResults[0])
+              else if (surfaceResults[0]) onChooseSurfaceMission(surfaceResults[0])
+              else if (satelliteResults[0]) onChooseSatellite(satelliteResults[0])
               else if (minorMoonResults[0]) onChooseCatalog(minorMoonResults[0])
               else if (catalogResults[0]) onChooseCatalog(catalogResults[0])
             }
@@ -114,6 +206,27 @@ export function Sidebar({
               <small>{bodyInfo[id].kind}</small>
             </button>
           ))}
+          {probeResults.map(probe => (
+            <button key={probe.id} onClick={() => onChooseProbe(probe)}>
+              <span className="body-dot" style={{ background: probe.color }} />
+              {probe.name}
+              <small>PROBE · {probe.agency}</small>
+            </button>
+          ))}
+          {surfaceResults.map(m => (
+            <button key={m.id} onClick={() => onChooseSurfaceMission(m)}>
+              <span className="body-dot" style={{ background: m.color }} />
+              {m.name}
+              <small>{bodyInfo[m.body].name.toUpperCase()} · {m.siteName}</small>
+            </button>
+          ))}
+          {satelliteResults.map(sat => (
+            <button key={sat.id} onClick={() => onChooseSatellite(sat)}>
+              <span className="body-dot" style={{ background: sat.color }} />
+              {sat.name}
+              <small>{sat.orbitRegime} · NORAD {sat.noradId}</small>
+            </button>
+          ))}
           {minorMoonResults.map(body => (
             <button key={body.id} onClick={() => onChooseCatalog(body)}>
               <span className="body-dot" style={{ background: body.color }} />
@@ -128,8 +241,8 @@ export function Sidebar({
               <small>{body.cls} · {radiusLabel(body.radiusKm)}</small>
             </button>
           ))}
-          {(catalogState === 'loading' || minorMoonState === 'loading') && <div className="no-results">Loading JPL moons &amp; 30,800+ SBDB catalog…</div>}
-          {!results.length && !minorMoonResults.length && !catalogResults.length && catalogState !== 'loading' && minorMoonState !== 'loading' && <div className="no-results">No matching body</div>}
+          {(catalogState === 'loading' || minorMoonState === 'loading' || satelliteState === 'loading' || probeState === 'loading') && <div className="no-results">Loading catalogs…</div>}
+          {!results.length && !probeResults.length && !satelliteResults.length && !minorMoonResults.length && !catalogResults.length && catalogState !== 'loading' && minorMoonState !== 'loading' && satelliteState !== 'loading' && probeState !== 'loading' && <div className="no-results">No matching object</div>}
         </div>
       )}
       <div className="nav-section-title">OUR SOLAR SYSTEM <span>{bodyOrder.length} OBJECTS</span></div>
@@ -177,6 +290,172 @@ export function Sidebar({
             </div>
           )
         })}
+        <div className="nav-category">
+          <button
+            className="nav-category-toggle"
+            aria-expanded={probesExpanded}
+            onClick={() => { onEnsureProbesLoaded(); onToggleGroup('space-probes') }}
+          >
+            <span>SPACE PROBES</span>
+            <span>{probeIndex ? probeIndex.size : 'ACTIVE'} {probesExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}</span>
+          </button>
+          {probesExpanded && (
+            <div className="satellite-nav-panel">
+              <div className="satellite-nav-controls">
+                <button
+                  className={`orbit-chip ${showProbes ? 'control-on' : ''}`}
+                  onClick={onToggleProbes}
+                >
+                  {showProbes ? 'Tracks on' : 'Show all tracks'}
+                </button>
+              </div>
+              {probeState === 'loading' && <div className="no-results">Loading JPL Horizons probes…</div>}
+              {probeState === 'error' && <div className="no-results">Space probe catalog unavailable</div>}
+              {probeIndex?.probes.map(probe => {
+                const isPinned = pinnedProbes.some(p => p.id === probe.id)
+                return (
+                  <div key={probe.id} className="body-group">
+                    <div className="body-row-wrap">
+                      <button
+                        className={`body-row ${selectedProbe?.id === probe.id ? 'active' : ''}`}
+                        onClick={() => onChooseProbe(probe)}
+                      >
+                        <span className="body-icon" style={{ '--body-color': probe.color } as CSSProperties} />
+                        <span>{probe.name}<small>{PROBE_CATEGORY_META[probe.category].shortLabel} · {probe.agency}{isPinned ? ' · PINNED' : ''}</small></span>
+                        {selectedProbe?.id === probe.id && <span className="row-active-mark" />}
+                      </button>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+        <div className="nav-category">
+          <button
+            className="nav-category-toggle"
+            aria-expanded={surfaceExpanded}
+            onClick={() => { onEnsureSurfaceMissionsLoaded(); onToggleGroup('surface-missions') }}
+          >
+            <span>LANDING SITES &amp; ROVERS</span>
+            <span>{surfaceMissionIndex ? surfaceMissionIndex.size : '33'} {surfaceExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}</span>
+          </button>
+          {surfaceExpanded && (
+            <div className="satellite-nav-panel">
+              <div className="satellite-nav-controls">
+                <button
+                  className={`orbit-chip ${showSurfaceMissions ? 'control-on' : ''}`}
+                  onClick={onToggleSurfaceMissions}
+                >
+                  {showSurfaceMissions ? 'Pins & tracks on' : 'Show pins & tracks'}
+                </button>
+              </div>
+              {surfaceMissionState === 'loading' && <div className="no-results">Loading landing sites &amp; rover tracks…</div>}
+              {surfaceMissionState === 'error' && <div className="no-results">Surface missions catalog unavailable</div>}
+              {surfaceMissionIndex?.missions.map(m => (
+                <div key={m.id} className="body-group">
+                  <div className="body-row-wrap">
+                    <button
+                      className={`body-row ${selectedSurfaceMission?.id === m.id ? 'active' : ''}`}
+                      onClick={() => onChooseSurfaceMission(m)}
+                    >
+                      <span className="body-icon" style={{ '--body-color': m.color } as CSSProperties} />
+                      <span>
+                        {m.name}
+                        <small>{bodyInfo[m.body].name.toUpperCase()} · {m.distanceKm ? `${m.distanceKm} km` : m.landedDate.slice(0, 4)}</small>
+                      </span>
+                      {selectedSurfaceMission?.id === m.id && <span className="row-active-mark" />}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="nav-category">
+          <button
+            className="nav-category-toggle"
+            aria-expanded={satellitesExpanded}
+            onClick={() => { onEnsureSatellitesLoaded(); onToggleGroup('earth-satellites') }}
+          >
+            <span>EARTH SATELLITES</span>
+            <span>{satelliteIndex ? satelliteIndex.size : 'ACTIVE'} {satellitesExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}</span>
+          </button>
+          {satellitesExpanded && (
+            <div className="satellite-nav-panel">
+              <div className="satellite-nav-controls">
+                <button
+                  className={`orbit-chip ${showSatellites ? 'control-on' : ''}`}
+                  onClick={onToggleSatellites}
+                >
+                  {showSatellites ? 'Cloud on' : 'Show cloud'}
+                </button>
+              </div>
+              {showSatellites && (
+                <>
+                  <div className="satellite-cat-chips">
+                    {CORE_SATELLITE_CATEGORIES.map(cat => (
+                      <button
+                        key={cat}
+                        className={`orbit-chip ${satelliteCategories[cat] ? 'control-on' : ''}`}
+                        style={{ '--chip-dot': SATELLITE_CATEGORY_META[cat].color } as CSSProperties}
+                        onClick={() => onToggleSatelliteCategory(cat)}
+                      >
+                        <span className="body-dot" style={{ background: SATELLITE_CATEGORY_META[cat].color }} />
+                        {SATELLITE_CATEGORY_META[cat].shortLabel}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="satellite-subhead">OPT-IN CONSTELLATIONS {constellationState === 'loading' ? '· LOADING…' : ''}</div>
+                  <div className="satellite-cat-chips">
+                    {OPT_IN_SATELLITE_CATEGORIES.map(cat => (
+                      <button
+                        key={cat}
+                        className={`orbit-chip ${satelliteCategories[cat] ? 'control-on' : ''}`}
+                        style={{ '--chip-dot': SATELLITE_CATEGORY_META[cat].color } as CSSProperties}
+                        onClick={() => onToggleSatelliteCategory(cat)}
+                      >
+                        <span className="body-dot" style={{ background: SATELLITE_CATEGORY_META[cat].color }} />
+                        {SATELLITE_CATEGORY_META[cat].shortLabel}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+              {satelliteState === 'loading' && <div className="no-results">Loading active satellites…</div>}
+              {satelliteState === 'error' && <div className="no-results">Satellite catalog unavailable</div>}
+              {featuredSatellites.map(sat => (
+                <div key={sat.id} className="body-group">
+                  <div className="body-row-wrap">
+                    <button
+                      className={`body-row ${selectedSatellite?.id === sat.id ? 'active' : ''}`}
+                      onClick={() => onChooseSatellite(sat)}
+                    >
+                      <span className="body-icon" style={{ '--body-color': sat.color } as CSSProperties} />
+                      <span>{sat.name}<small>{sat.orbitRegime} · {Math.round(sat.perigeeKm).toLocaleString()}–{Math.round(sat.apogeeKm).toLocaleString()} km</small></span>
+                      {selectedSatellite?.id === sat.id && <span className="row-active-mark" />}
+                    </button>
+                  </div>
+                </div>
+              ))}
+              {pinnedSatellites.filter(s => !featuredSatellites.some(f => f.id === s.id)).map(sat => (
+                <div key={sat.id} className="body-group">
+                  <div className="body-row-wrap">
+                    <button
+                      className={`body-row ${selectedSatellite?.id === sat.id ? 'active' : ''}`}
+                      onClick={() => onChooseSatellite(sat)}
+                    >
+                      <span className="body-icon" style={{ '--body-color': sat.color } as CSSProperties} />
+                      <span>{sat.name}<small>PINNED · {sat.orbitRegime}</small></span>
+                      {selectedSatellite?.id === sat.id && <span className="row-active-mark" />}
+                    </button>
+                    <button className="moon-toggle" title={`Unpin ${sat.name}`} aria-label={`Unpin ${sat.name}`} onClick={() => onTogglePinSatellite(sat)}><X size={12} /></button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
         {pinnedCatalog.length > 0 && (
           <div className="nav-category">
             <button className="nav-category-toggle" aria-expanded={!collapsedGroups.pinned} onClick={() => onToggleGroup('pinned')}>

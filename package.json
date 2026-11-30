@@ -143,6 +143,13 @@
     "small-bodies:build": "sh scripts/terrain-python.sh scripts/build-small-body.py",
     "catalog:build": "python3 scripts/build-small-body-catalog.py",
     "catalog:build-offline": "python3 scripts/build-small-body-catalog.py --offline",
+    "satellites:build": "python3 scripts/build-satellites.py",
+    "satellites:build-offline": "python3 scripts/build-satellites.py --offline",
+    "probes:build": "python3 scripts/build-probes.py",
+    "probes:build-offline": "python3 scripts/build-probes.py --offline",
+    "surface-missions:build": "python3 scripts/build-surface-missions.py",
+    "surface-missions:build-offline": "python3 scripts/build-surface-missions.py --offline",
+    "spacecraft:fetch-models": "python3 scripts/fetch-spacecraft-models.py",
     "comets:fetch": "python3 scripts/fetch-comets.py",
     "comets:build": "sh scripts/terrain-python.sh scripts/build-comets.py"
   },
@@ -153,6 +160,7 @@
     "pbf": "^5.1.2",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
+    "satellite.js": "^7.2.0",
     "three": "^0.185.1"
   },
   "devDependencies": {

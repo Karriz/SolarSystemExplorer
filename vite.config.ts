@@ -6,6 +6,15 @@ import { resolve, sep } from 'node:path'
 
 export default defineConfig(({ mode }) => ({
   plugins: [react(), {
+    name: 'satellite-js-skip-unused-wasm',
+    enforce: 'pre',
+    resolveId(source) {
+      if (source === '#wasm-single-thread' || source === '#wasm-multi-thread') return `\0${source}`
+    },
+    load(id) {
+      if (id === '\0#wasm-single-thread' || id === '\0#wasm-multi-thread') return 'export default async function () { return {}; }'
+    },
+  }, {
     name: 'static-terrain-releases',
     configureServer(server) {
       // Generated terrain is excluded from the watcher. Serve completed files

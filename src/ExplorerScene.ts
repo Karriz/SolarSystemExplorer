@@ -33,8 +33,22 @@ import { AtmosphereRenderPipeline } from './AtmosphereRenderPipeline'
 import { atmosphereBodyOrder, isAtmosphereBody, type AtmosphereBody } from './atmosphereProfiles'
 import { CelestialSky } from './celestialSky'
 import { planetaryLightingState, updatePlanetaryLighting, type PlanetaryLightingState } from './planetaryLighting'
+import {
+  satelliteScenePosition,
+  type EarthSatellite,
+  type EarthSatelliteCatalogIndex,
+} from './spacecraft/earthSatellites'
+import { SatelliteLayer, type SatelliteCategoryFilter } from './spacecraft/SatelliteLayer'
+import {
+  probeScenePosition,
+  type SpaceProbe,
+  type SpaceProbeCatalogIndex,
+} from './spacecraft/spaceProbes'
+import { ProbeLayer } from './spacecraft/ProbeLayer'
+import type { SurfaceMission, SurfaceMissionCatalogIndex } from './spacecraft/surfaceMissions'
+import { SurfaceMissionLayer } from './spacecraft/SurfaceMissionLayer'
 
-export type ScreenMarker = { id: string; x: number; y: number; visible: boolean; label?: string; color?: string; isCatalog?: boolean }
+export type ScreenMarker = { id: string; x: number; y: number; visible: boolean; label?: string; color?: string; isCatalog?: boolean; isSatellite?: boolean; isProbe?: boolean; isSurfaceMission?: boolean }
 export type OrbitFilter = { planets: boolean; moons: boolean; smallBodies: boolean }
 
 type DynamicSmallBodyEntry = {
@@ -131,6 +145,80 @@ export class ExplorerScene {
   onDateChange: ((date: Date, ended: boolean) => void) | null = null
   /** Called when the browser drops or restores the WebGL drawing context. */
   onContextLossChange: ((lost: boolean) => void) | null = null
+  /** Called when the user clicks a satellite dot directly in the 3D scene. */
+  onSelectSatellite: ((sat: EarthSatellite) => void) | null = null
+  /** Called when hovering over (or leaving) a satellite dot in the 3D scene. */
+  onHoverSatellite: ((hover: { sat: EarthSatellite; x: number; y: number } | null) => void) | null = null
+  private pointerDownPos: { x: number; y: number } | null = null
+  private lastHoveredSatId: string | null = null
+  private readonly handlePointerDown = (event: PointerEvent) => {
+    if (event.button !== 0) return
+    this.pointerDownPos = { x: event.clientX, y: event.clientY }
+  }
+  private readonly handlePointerUp = (event: PointerEvent) => {
+    if (event.button !== 0 || !this.pointerDownPos) return
+    const dx = event.clientX - this.pointerDownPos.x
+    const dy = event.clientY - this.pointerDownPos.y
+    this.pointerDownPos = null
+    if (dx * dx + dy * dy > 25) return // Drag, not click
+    const rect = this.renderer.domElement.getBoundingClientRect()
+    const sat = this.satelliteLayer.pickAtScreenPoint(
+      event.clientX - rect.left,
+      event.clientY - rect.top,
+      rect.width,
+      rect.height,
+      vector('earth', this.date),
+      this.origin,
+      this.camera,
+      12,
+    )
+    if (sat) {
+      this.onHoverSatellite?.(null)
+      this.lastHoveredSatId = null
+      this.renderer.domElement.style.cursor = ''
+      this.onSelectSatellite?.(sat)
+    }
+  }
+  private readonly handlePointerMove = (event: PointerEvent) => {
+    if (event.buttons !== 0 || !this.satelliteLayer.isEnabled()) {
+      if (this.lastHoveredSatId !== null) {
+        this.lastHoveredSatId = null
+        this.renderer.domElement.style.cursor = ''
+        this.onHoverSatellite?.(null)
+      }
+      return
+    }
+    const rect = this.renderer.domElement.getBoundingClientRect()
+    const localX = event.clientX - rect.left
+    const localY = event.clientY - rect.top
+    const sat = this.satelliteLayer.pickAtScreenPoint(
+      localX,
+      localY,
+      rect.width,
+      rect.height,
+      vector('earth', this.date),
+      this.origin,
+      this.camera,
+      10,
+    )
+    if (sat) {
+      this.renderer.domElement.style.cursor = 'pointer'
+      this.lastHoveredSatId = sat.id
+      this.onHoverSatellite?.({ sat, x: event.clientX, y: event.clientY })
+    } else if (this.lastHoveredSatId !== null) {
+      this.renderer.domElement.style.cursor = ''
+      this.lastHoveredSatId = null
+      this.onHoverSatellite?.(null)
+    }
+  }
+  private readonly handlePointerLeave = () => {
+    this.pointerDownPos = null
+    if (this.lastHoveredSatId !== null) {
+      this.renderer.domElement.style.cursor = ''
+      this.lastHoveredSatId = null
+      this.onHoverSatellite?.(null)
+    }
+  }
   private contextLost = false
   private readonly handleContextLost = (event: Event) => {
     event.preventDefault()
@@ -159,6 +247,11 @@ export class ExplorerScene {
   private aurorae = new Map<AuroraBody, AuroraRenderer>()
   private beltDust!: BeltDustRenderer
   private ringParticles: RingParticlesRenderer | null = null
+  private satelliteLayer!: SatelliteLayer
+  private selectedSatellite: EarthSatellite | null = null
+  private probeLayer!: ProbeLayer
+  private selectedProbe: SpaceProbe | null = null
+  private surfaceMissionLayer!: SurfaceMissionLayer
   private dynamicBodies = new Map<string, DynamicSmallBodyEntry>()
   private selectedDynamicId: string | null = null
   private dynamicRegolithTex: THREE.DataTexture | null = null
@@ -175,6 +268,7 @@ export class ExplorerScene {
   private pilotAltitude: { direction: THREE.Vector3; altitude: number; until: number } | null = null
   private lastAltitudeMeters = 0
   private hitGround = (ray: THREE.Ray) => {
+    if (this.selectedSatellite || this.selectedProbe) return null
     if (this.selectedDynamicId) {
       const dyn = this.dynamicBodies.get(this.selectedDynamicId)
       return dyn?.childMesh ? raycastSmallBodyMesh(dyn.childMesh, ray, dyn.bvh ?? undefined) : null
@@ -184,6 +278,8 @@ export class ExplorerScene {
       ?? this.terrain.get(this.selected as TerrainBody)?.hitGround(ray) ?? null
   }
   private groundRadius = (position: THREE.Vector3) => {
+    if (this.selectedSatellite) return this.satelliteLayer.getFocusedRadiusAu()
+    if (this.selectedProbe) return this.probeLayer.getFocusedRadiusAu()
     if (this.selectedDynamicId) {
       const dyn = this.dynamicBodies.get(this.selectedDynamicId)
       if (!dyn) return radiusAu(this.selected)
@@ -236,6 +332,10 @@ export class ExplorerScene {
     this.renderPipeline = new AtmosphereRenderPipeline(this.renderer)
     this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost)
     this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored)
+    this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown)
+    this.renderer.domElement.addEventListener('pointerup', this.handlePointerUp)
+    this.renderer.domElement.addEventListener('pointermove', this.handlePointerMove)
+    this.renderer.domElement.addEventListener('pointerleave', this.handlePointerLeave)
     container.appendChild(this.renderer.domElement)
     this.camera = new THREE.PerspectiveCamera(48, 1, 0.000001, 200)
     this.camera.position.set(0, 8, 19)
@@ -252,7 +352,29 @@ export class ExplorerScene {
     // transmitting cloud/ring proxies, so their alpha attenuates background light.
     this.sky.setPixelRatio(this.renderer.getPixelRatio())
     this.scene.add(this.sky.group)
+    this.satelliteLayer = new SatelliteLayer(this.scene)
+    this.probeLayer = new ProbeLayer(this.scene)
     this.createBodies()
+    this.surfaceMissionLayer = new SurfaceMissionLayer(this.bodies, (body, localDir) => {
+      const host = this.bodies.get(body)
+      const base = radiusAu(body)
+      if (!host) return base
+      host.updateMatrixWorld()
+      // Must stay within < 1.15 * radius so CubeTerrainLayer / GlobeTerrainLayer
+      // sample actual local terrain height instead of returning the global max-height cap.
+      const probeWorld = localDir.clone().applyQuaternion(host.quaternion).multiplyScalar(base * 1.02).add(host.position)
+      const terrainLayer = this.terrain.get(body as TerrainBody)
+      if (terrainLayer) {
+        const r = terrainLayer.cameraSurfaceRadius(probeWorld)
+        if (r !== undefined && Number.isFinite(r)) return r
+      }
+      const sb = this.smallBodies.get(body)
+      if (sb) {
+        const r = sb.cameraSurfaceRadius(probeWorld)
+        if (r !== undefined && Number.isFinite(r)) return r
+      }
+      return base
+    })
     for (const id of bodyOrder) {
       if (id !== 'sun' && !isGiantBody(id)) this.planetaryLights.set(id, planetaryLightingState())
       if (id === 'earth' || isSolidSurfaceBody(id)) this.surfaces.set(id, surfaceState())
@@ -476,7 +598,15 @@ export class ExplorerScene {
   setDate(date: Date) {
     this.date = date
     const dyn = this.selectedDynamicId ? this.dynamicBodies.get(this.selectedDynamicId) : undefined
-    if (dyn) {
+    if (this.selectedProbe) {
+      const p = probeScenePosition(this.selectedProbe, date)
+      if (p) this.origin.set(p.x, p.y, p.z)
+      else this.origin.copy(vector(this.selectedProbe.centerBody, date))
+    } else if (this.selectedSatellite) {
+      const p = satelliteScenePosition(this.selectedSatellite, date)
+      if (p) this.origin.set(p.x, p.y, p.z)
+      else this.origin.copy(vector('earth', date))
+    } else if (dyn) {
       const p = catalogBodyPosition(dyn.body, date)
       this.origin.set(p.x, p.y, p.z)
     } else {
@@ -485,7 +615,77 @@ export class ExplorerScene {
     this.updateBodyOrientations()
     for (const entry of this.dynamicBodies.values()) this.orientDynamicBody(entry)
   }
-  setOrbits(visible: boolean) { this.showOrbits = visible; this.applyOrbitVisibility() }
+  setOrbits(visible: boolean) {
+    this.showOrbits = visible
+    this.applyOrbitVisibility()
+    this.satelliteLayer.setShowOrbits(visible)
+    this.probeLayer.setShowOrbits(visible)
+  }
+  setSatelliteCatalog(index: EarthSatelliteCatalogIndex) { this.satelliteLayer.setCatalog(index) }
+  setSatellitesVisible(visible: boolean) { this.satelliteLayer.setEnabled(visible) }
+  setSatelliteCategoryFilter(patch: Partial<SatelliteCategoryFilter>) { this.satelliteLayer.setCategoryFilter(patch) }
+  setEarthSatellitePinned(sat: EarthSatellite, pinned: boolean) { this.satelliteLayer.setPinned(sat, pinned, this.date) }
+  setProbeCatalog(index: SpaceProbeCatalogIndex) { this.probeLayer.setCatalog(index) }
+  setProbesVisible(visible: boolean) { this.probeLayer.setEnabled(visible) }
+  setSpaceProbePinned(probe: SpaceProbe, pinned: boolean) { this.probeLayer.setPinned(probe, pinned, this.date) }
+  setSurfaceMissionCatalog(index: SurfaceMissionCatalogIndex) { this.surfaceMissionLayer.setCatalog(index) }
+  setSurfaceMissionsVisible(visible: boolean) { this.surfaceMissionLayer.setEnabled(visible) }
+  focusSurfaceMission(mission: SurfaceMission) {
+    this.surfaceMissionLayer.selectMission(mission)
+    const bodyKm = bodyInfo[mission.body].radiusKm
+    const altitude = bodyKm < 50
+      ? Math.max(400, bodyKm * 1500)
+      : mission.body === 'titan' || mission.body === 'venus'
+        ? 80_000
+        : mission.track && mission.track.length > 2
+          ? 28_000
+          : 35_000
+    this.surfaceLocation(mission.body, mission.lat, mission.lon, altitude)
+  }
+  focusSpaceProbe(probe: SpaceProbe) {
+    this.pilotAltitude = null
+    this.selectedDynamicId = null
+    this.selectedSatellite = null
+    this.satelliteLayer.selectSatellite(null, this.date)
+    this.pruneUnpinnedDynamicBodies()
+    this.selectedProbe = probe
+    this.selected = probe.centerBody
+    this.probeLayer.selectProbe(probe, this.date)
+    const p = probeScenePosition(probe, this.date)
+    if (p) this.origin.set(p.x, p.y, p.z)
+    else this.origin.copy(vector(probe.centerBody, this.date))
+    const r = this.probeLayer.getFocusedRadiusAu()
+    this.recenterControls(r)
+    this.applyOrbitVisibility()
+    const towardSun = vector('sun', this.date).sub(this.origin).normalize()
+    const current = this.camera.position.clone().sub(this.controls.target).normalize()
+    const tangent = current.addScaledVector(towardSun, -current.dot(towardSun))
+    if (tangent.lengthSq() < 1e-6) tangent.set(0, 1, 0)
+    this.focusDirection = tangent.normalize().multiplyScalar(Math.sqrt(1 - .35 * .35)).addScaledVector(towardSun, .35)
+    this.focusDistance = r * 5.2
+  }
+  focusEarthSatellite(sat: EarthSatellite) {
+    this.pilotAltitude = null
+    this.selectedDynamicId = null
+    this.selectedProbe = null
+    this.probeLayer.selectProbe(null, this.date)
+    this.pruneUnpinnedDynamicBodies()
+    this.selectedSatellite = sat
+    this.selected = 'earth'
+    this.satelliteLayer.selectSatellite(sat, this.date)
+    const p = satelliteScenePosition(sat, this.date)
+    if (p) this.origin.set(p.x, p.y, p.z)
+    else this.origin.copy(vector('earth', this.date))
+    const r = this.satelliteLayer.getFocusedRadiusAu()
+    this.recenterControls(r)
+    this.applyOrbitVisibility()
+    const towardSun = vector('sun', this.date).sub(this.origin).normalize()
+    const current = this.camera.position.clone().sub(this.controls.target).normalize()
+    const tangent = current.addScaledVector(towardSun, -current.dot(towardSun))
+    if (tangent.lengthSq() < 1e-6) tangent.set(0, 1, 0)
+    this.focusDirection = tangent.normalize().multiplyScalar(Math.sqrt(1 - .35 * .35)).addScaledVector(towardSun, .35)
+    this.focusDistance = r * 5.2
+  }
   setOrbitFilter(patch: Partial<OrbitFilter>) {
     this.orbitFilter = { ...this.orbitFilter, ...patch }
     this.applyOrbitVisibility()
@@ -521,8 +721,16 @@ export class ExplorerScene {
     if (body === 'titan') this.titanHillshade.value = visible ? 0 : 1
   }
 
+  private isBodyNearbyCamera(id: BodyId): boolean {
+    const mesh = this.bodies.get(id)
+    if (!mesh) return false
+    const dist = this.camera.position.distanceTo(mesh.position)
+    return dist < radiusAu(id) * 180
+  }
+
   private surfaceSelected(id: BodyId) {
-    if (id !== this.selected) return false
+    const nearbySpacecraft = Boolean(this.selectedProbe || this.selectedSatellite) && this.isBodyNearbyCamera(id)
+    if (id !== this.selected && !nearbySpacecraft) return false
     // Hidden terrain does not need to stream behind an opaque cloud or haze deck.
     if (id === 'venus') {
       return !this.renderPipeline.atmospheres.venus.enabled
@@ -597,6 +805,10 @@ export class ExplorerScene {
    * heliocentric orbit, build its deterministic 3D mesh off-thread, and focus it. */
   focusCatalogBody(body: CatalogSmallBody) {
     this.pilotAltitude = null
+    this.selectedSatellite = null
+    this.satelliteLayer.selectSatellite(null, this.date)
+    this.selectedProbe = null
+    this.probeLayer.selectProbe(null, this.date)
     this.pruneUnpinnedDynamicBodies(body.id)
     let entry = this.dynamicBodies.get(body.id)
     const baseRadiusAu = body.radiusKm / AU_KM
@@ -707,6 +919,10 @@ export class ExplorerScene {
   focus(id: BodyId) {
     this.pilotAltitude = null
     this.selectedDynamicId = null
+    this.selectedSatellite = null
+    this.satelliteLayer.selectSatellite(null, this.date)
+    this.selectedProbe = null
+    this.probeLayer.selectProbe(null, this.date)
     this.pruneUnpinnedDynamicBodies()
     const focusRadius = isGiantBody(id)
       ? (giantPlanetProfiles[id].equatorialKm + 20) / AU_KM
@@ -730,6 +946,10 @@ export class ExplorerScene {
 
   overview() {
     this.selectedDynamicId = null
+    this.selectedSatellite = null
+    this.satelliteLayer.selectSatellite(null, this.date)
+    this.selectedProbe = null
+    this.probeLayer.selectProbe(null, this.date)
     this.pruneUnpinnedDynamicBodies()
     this.recenterControls(radiusAu('sun'))
     this.selected = 'sun'
@@ -776,9 +996,15 @@ export class ExplorerScene {
       this.onDateChange?.(this.date, ended)
     }
     const selectedDyn = this.selectedDynamicId ? this.dynamicBodies.get(this.selectedDynamicId) : undefined
-    const target = selectedDyn
-      ? (() => { const p = catalogBodyPosition(selectedDyn.body, this.date); return new THREE.Vector3(p.x, p.y, p.z) })()
-      : vector(this.selected, this.date)
+    const selectedSat = this.selectedSatellite
+    const selectedPrb = this.selectedProbe
+    const target = selectedPrb
+      ? (() => { const p = probeScenePosition(selectedPrb, this.date); return p ? new THREE.Vector3(p.x, p.y, p.z) : vector(selectedPrb.centerBody, this.date) })()
+      : selectedSat
+        ? (() => { const p = satelliteScenePosition(selectedSat, this.date); return p ? new THREE.Vector3(p.x, p.y, p.z) : vector('earth', this.date) })()
+        : selectedDyn
+          ? (() => { const p = catalogBodyPosition(selectedDyn.body, this.date); return new THREE.Vector3(p.x, p.y, p.z) })()
+          : vector(this.selected, this.date)
     this.origin.copy(target)
     for (const id of bodyOrder) {
       const mesh = this.bodies.get(id)!
@@ -788,6 +1014,9 @@ export class ExplorerScene {
       const p = catalogBodyPosition(entry.body, this.date)
       entry.mesh.position.set(p.x, p.y, p.z).sub(this.origin)
     }
+    const earthWorldPos = vector('earth', this.date)
+    this.satelliteLayer.update(this.date, earthWorldPos, this.origin, this.camera)
+    this.probeLayer.update(this.date, this.origin)
     this.updateOrbitLines()
     for (const entry of this.dynamicBodies.values()) {
       entry.orbitLine.place(entry.body.parentId && entry.body.satelliteOrbit ? vector(entry.body.parentId, this.date) : null, this.origin)
@@ -836,14 +1065,20 @@ export class ExplorerScene {
       }
     }
     this.controls.target.set(0, 0, 0)
-    const selectedBody = selectedDyn ? selectedDyn.mesh : this.bodies.get(this.selected)!
-    const selectedNominalRadius = selectedDyn
-      ? selectedDyn.body.radiusKm / AU_KM
-      : (this.giantRadius(this.selected, this.camera.position) ?? radiusAu(this.selected))
-    this.controls.setBody({ id: selectedDyn ? selectedDyn.body.id : this.selected, center: selectedBody.position,
+    const focusedSatObj = selectedSat ? this.satelliteLayer.getFocusedObject() : null
+    const focusedPrbObj = selectedPrb ? this.probeLayer.getFocusedObject() : null
+    const selectedBody = focusedPrbObj ?? focusedSatObj ?? (selectedDyn ? selectedDyn.mesh : this.bodies.get(this.selected)!)
+    const selectedNominalRadius = selectedPrb
+      ? this.probeLayer.getFocusedRadiusAu()
+      : selectedSat
+        ? this.satelliteLayer.getFocusedRadiusAu()
+        : selectedDyn
+          ? selectedDyn.body.radiusKm / AU_KM
+          : (this.giantRadius(this.selected, this.camera.position) ?? radiusAu(this.selected))
+    this.controls.setBody({ id: selectedPrb ? selectedPrb.id : selectedSat ? selectedSat.id : selectedDyn ? selectedDyn.body.id : this.selected, center: selectedBody.position,
       rotation: selectedBody.quaternion, radius: selectedNominalRadius,
       clearance: surfaceClearanceFor(selectedNominalRadius),
-      ellipsoid: !selectedDyn && isGiantBody(this.selected) ? new THREE.Vector3(giantPlanetProfiles[this.selected].equatorialKm,
+      ellipsoid: !selectedPrb && !selectedSat && !selectedDyn && isGiantBody(this.selected) ? new THREE.Vector3(giantPlanetProfiles[this.selected].equatorialKm,
         giantPlanetProfiles[this.selected].polarKm, giantPlanetProfiles[this.selected].equatorialKm).divideScalar(AU_KM) : undefined }, this.focusDistance === null)
     if (!selectedDyn && this.smallBodies.has(this.selected)) this.touchSmallBody(this.selected)
     for (const [id, sb] of this.smallBodies) {
@@ -856,6 +1091,7 @@ export class ExplorerScene {
       layer.update(this.camera, viewportHeight, now, !selectedDyn && this.surfaceSelected(id))
     }
     for (const [id, layer] of this.regional) layer.update(this.camera, viewportHeight, now, !selectedDyn && this.selected === id)
+    this.surfaceMissionLayer.update(this.camera, this.selected, now)
     if (this.pilotAltitude) {
       if (now > this.pilotAltitude.until) this.pilotAltitude = null
       else {
@@ -894,6 +1130,18 @@ export class ExplorerScene {
       collisionSurfaces.push(surf)
       if (entry === selectedDyn) selectedSurface = surf
     }
+    if (selectedSat && focusedSatObj) {
+      const satR = this.satelliteLayer.getFocusedRadiusAu()
+      const surf = { center: focusedSatObj.position, radius: satR, clearance: surfaceClearanceFor(satR) }
+      collisionSurfaces.push(surf)
+      selectedSurface = surf
+    }
+    if (selectedPrb && focusedPrbObj) {
+      const prbR = this.probeLayer.getFocusedRadiusAu()
+      const surf = { center: focusedPrbObj.position, radius: prbR, clearance: surfaceClearanceFor(prbR) }
+      collisionSurfaces.push(surf)
+      selectedSurface = surf
+    }
     this.controls.minDistance = selectedSurface.radius + (selectedSurface.clearance ?? SURFACE_CLEARANCE)
     const constrainNear = constrainCamera(
       this.camera.position,
@@ -908,13 +1156,30 @@ export class ExplorerScene {
     this.lastAltitudeMeters = (this.camera.position.distanceTo(selectedBody.position) - selectedSurface.radius) * 149_597_870_700
     this.ringParticles?.update(this.camera, sunPos, this.bodies, plumeTimeSec)
     const ringNear = this.ringParticles?.recommendedNearAu ?? null
-    const near = ringNear !== null ? Math.min(constrainNear, ringNear) : constrainNear
+    let near = constrainNear
+    if (selectedSat || selectedPrb) {
+      // Focused spacecraft renders in its own tight-frustum foreground pass.
+      // Keep main-camera near tight enough to show the trajectory line right at
+      // the spacecraft, while clamping to >= 0.5% of nearest planet distance so
+      // nearby planets & atmospheric raymarching keep crisp 24-bit depth.
+      let celestialAltitude = Infinity
+      for (let i = 0; i < collisionSurfaces.length - 1; i++) {
+        const s = collisionSurfaces[i]
+        celestialAltitude = Math.min(celestialAltitude, this.camera.position.distanceTo(s.center) - s.radius)
+      }
+      const distToCraft = this.camera.position.distanceTo(selectedBody.position)
+      const craftNear = Math.max(1e-10, Math.min(0.01, distToCraft * 0.1))
+      const planetSafeNear = celestialAltitude < 0.05 ? Math.max(1e-10, celestialAltitude * 0.0005) : 1e-10
+      near = Math.max(planetSafeNear, Math.min(craftNear, Math.max(1e-10, celestialAltitude * 0.1)))
+    }
+    if (ringNear !== null) near = Math.min(near, ringNear)
     if (Math.abs(near - this.camera.near) > this.camera.near * .01) {
       this.camera.near = near
       this.camera.updateProjectionMatrix()
     }
     this.sky.syncCamera(this.camera)
-    this.earthSurface.update(this.camera, viewportHeight, now, this.selected === 'earth')
+    const earthActive = this.selected === 'earth' || (Boolean(selectedPrb || selectedSat) && this.isBodyNearbyCamera('earth'))
+    this.earthSurface.update(this.camera, viewportHeight, now, earthActive)
     this.regional.get('earth')?.updateShadeCamera(this.camera)
     this.regional.get('moon')?.updateShadeCamera(this.camera)
     this.planetSurfaces.forEach((surface, id) => {
@@ -996,6 +1261,46 @@ export class ExplorerScene {
         visible: !closeSelected && projected.z > -1 && projected.z < 1 && projected.x > -1.2 && projected.x < 1.2 && projected.y > -1.2 && projected.y < 1.2,
       })
     }
+    const satMarkers = this.satelliteLayer.projectMarkers(this.date, earthWorldPos, this.origin, this.camera, width, height)
+    for (const sm of satMarkers) {
+      const isFocusedSat = selectedSat?.id === sm.id
+      const satDist = focusedSatObj ? this.camera.position.distanceTo(focusedSatObj.position) : Infinity
+      const satProjectedRadius = this.satelliteLayer.getFocusedRadiusAu() * height / (2 * Math.tan(this.camera.fov * DEG / 2) * Math.max(satDist, 1e-12))
+      const closeSat = isFocusedSat && satProjectedRadius > 55
+      markers.push({
+        id: sm.id,
+        label: sm.label,
+        color: sm.color,
+        isSatellite: true,
+        x: sm.x,
+        y: sm.y,
+        visible: sm.visible && !closeSat,
+      })
+    }
+    const prbMarkers = this.probeLayer.projectMarkers(this.date, this.origin, this.camera, width, height)
+    for (const pm of prbMarkers) {
+      markers.push({
+        id: pm.id,
+        label: pm.label,
+        color: pm.color,
+        isProbe: true,
+        x: pm.x,
+        y: pm.y,
+        visible: pm.visible,
+      })
+    }
+    const siteMarkers = this.surfaceMissionLayer.projectMarkers(this.camera, this.selected, width, height)
+    for (const sm of siteMarkers) {
+      markers.push({
+        id: sm.id,
+        label: sm.label,
+        color: sm.color,
+        isSurfaceMission: true,
+        x: sm.x,
+        y: sm.y,
+        visible: sm.visible,
+      })
+    }
     this.onMarkers(markers)
   }
 
@@ -1005,6 +1310,17 @@ export class ExplorerScene {
       id, date: this.date, body: this.bodies.get(id)!, sun: this.bodies.get('sun')!.position, solarColor: this.sunLight.color,
       stars: this.sky,
     })), this.date, this.bodies)
+    this.satelliteLayer.renderForeground(
+      this.renderer,
+      this.camera,
+      this.bodies.get('sun')!.position,
+      this.bodies.get('earth')!.position,
+    )
+    this.probeLayer.renderForeground(
+      this.renderer,
+      this.camera,
+      this.bodies.get('sun')!.position,
+    )
   }
 
   private resize() {
@@ -1032,6 +1348,9 @@ export class ExplorerScene {
     this.aurorae.forEach(aurora => aurora.dispose())
     this.beltDust.dispose()
     this.ringParticles?.dispose()
+    this.satelliteLayer.dispose()
+    this.probeLayer.dispose()
+    this.surfaceMissionLayer.dispose()
     this.earthSurface.dispose()
     cancelAnimationFrame(this.frame)
     this.resizeObserver.disconnect()
@@ -1060,6 +1379,10 @@ export class ExplorerScene {
     this.terrainSun.shadow.dispose()
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost)
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored)
+    this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown)
+    this.renderer.domElement.removeEventListener('pointerup', this.handlePointerUp)
+    this.renderer.domElement.removeEventListener('pointermove', this.handlePointerMove)
+    this.renderer.domElement.removeEventListener('pointerleave', this.handlePointerLeave)
     this.renderer.dispose()
     this.renderer.domElement.remove()
   }

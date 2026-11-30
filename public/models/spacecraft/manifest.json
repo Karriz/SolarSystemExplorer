@@ -1,0 +1,163 @@
+{
+  "iss": {
+    "file": "iss.glb",
+    "bytes": 9119376,
+    "sha256": "00ef95f1b92c6fe3fdaafc2772c8ba00b65504579b26ba85cfef6e0feea21449",
+    "sourcePath": "3D Models/International Space Station (ISS) (B)/International Space Station (ISS) (B).glb",
+    "credit": "NASA / NASA-3D-Resources (Public Domain)"
+  },
+  "hubble": {
+    "file": "hubble.glb",
+    "bytes": 1694988,
+    "sha256": "e5ba4de15c7d359ac8fa1ab7e286aff42dec09c0fadae3db99252587f39fa384",
+    "sourcePath": "3D Models/Hubble Space Telescope (A)/Hubble Space Telescope (A).glb",
+    "credit": "NASA / NASA-3D-Resources (Public Domain)"
+  },
+  "chandra": {
+    "file": "chandra.glb",
+    "bytes": 998500,
+    "sha256": "9383f44fc4c6eba73c40b0c2cfe33c08c90f1fb5230274bfdaa98e0c9f116a34",
+    "sourcePath": "3D Models/Chandra X-ray Observatory/Chandra X-ray Observatory.glb",
+    "credit": "NASA / NASA-3D-Resources (Public Domain)"
+  },
+  "fermi": {
+    "file": "fermi.glb",
+    "bytes": 1379016,
+    "sha256": "d345f3b0595f7792f699acf33b28d7401cb53cc2a20b735bca00e95644e3813c",
+    "sourcePath": "3D Models/Fermi Gamma-ray Large Area Space Telescope/Fermi Gamma-ray Large Area Space Telescope.glb",
+    "credit": "NASA / NASA-3D-Resources (Public Domain)"
+  },
+  "landsat8": {
+    "file": "landsat8.glb",
+    "bytes": 780280,
+    "sha256": "8b599e867be20589cd35e55ed1d46da104299b430b1827b548a25d3fad0a314d",
+    "sourcePath": "3D Models/Landsat 8/Landsat 8.glb",
+    "credit": "NASA / NASA-3D-Resources (Public Domain)"
+  },
+  "aqua": {
+    "file": "aqua.glb",
+    "bytes": 1994440,
+    "sha256": "5b5462b3947ae78e308ba9340d3c14cf13179a23006920b17e9e5ea142f3795a",
+    "sourcePath": "3D Models/Aqua (A)/Aqua (A).glb",
+    "credit": "NASA / NASA-3D-Resources (Public Domain)"
+  },
+  "terra": {
+    "file": "terra.glb",
+    "bytes": 2150600,
+    "sha256": "8794857595f7a7d416184fe926ecb50e11bf267dbe471d1cf2728a85e8d017fa",
+    "sourcePath": "3D Models/Terra/Terra.glb",
+    "credit": "NASA / NASA-3D-Resources (Public Domain)"
+  },
+  "voyager": {
+    "file": "voyager.glb",
+    "bytes": 1720864,
+    "sha256": "bd86ded828dd3f459293aee4ffc3cd0998d8db67439317c8299650a1174c3289",
+    "sourcePath": "3D Models/Voyager Probe (B)/Voyager Probe (B).glb",
+    "credit": "NASA / NASA-3D-Resources (Public Domain)"
+  },
+  "jwst": {
+    "file": "jwst.glb",
+    "bytes": 1004248,
+    "sha256": "4958e61e5a564f2efcc32cd516b9d36ea0b9bc644f64dbcfe182ce8a422ae526",
+    "sourcePath": "3D Models/James Webb Space Telescope (B)/James Webb Space Telescope (B).glb",
+    "credit": "NASA / NASA-3D-Resources (Public Domain)"
+  },
+  "parker": {
+    "file": "parker.glb",
+    "bytes": 443572,
+    "sha256": "4d26e84efd29a78c5d07e474f6272bb111668b58da5a7555e305a65c72ddb1c5",
+    "sourcePath": "3D Models/Parker Solar Probe/Parker Solar Probe.glb",
+    "credit": "NASA / NASA-3D-Resources (Public Domain)"
+  },
+  "juno": {
+    "file": "juno.glb",
+    "bytes": 262360,
+    "sha256": "8a410b5eaf99660a339cf86398d61534a89bc84a2c43e3c103ad22fb31d7ef93",
+    "sourcePath": "3D Models/Juno (B)/Juno (B).glb",
+    "credit": "NASA / NASA-3D-Resources (Public Domain)"
+  },
+  "osiris": {
+    "file": "osiris.glb",
+    "bytes": 1281308,
+    "sha256": "ef8e0429ee4dd8e918908923d5efdc6d3576b9216cc8e16533b50dd28c196bca",
+    "sourcePath": "3D Models/Origins, Spectral Interpretation, Resource Identification, and Security - Regolith Explorer (OSIRIS-REx)/OSIRIS-REx.glb",
+    "credit": "NASA / NASA-3D-Resources (Public Domain)"
+  },
+  "stereo": {
+    "file": "stereo.glb",
+    "bytes": 354212,
+    "sha256": "0215f18b40bebb3652398b60e51cb5d8c6a4100a33a6a31768b9087d6239d9bf",
+    "sourcePath": "3D Models/Solar TErrestrial RElations Observatory (STEREO)/Solar TErrestrial RElations Observatory (STEREO).glb",
+    "credit": "NASA / NASA-3D-Resources (Public Domain)"
+  },
+  "dscovr": {
+    "file": "dscovr.glb",
+    "bytes": 112488,
+    "sha256": "265b703538b635128ffa32bc9f4d7b528ba6900e9ac1fbcf201dcdd54a5dadae",
+    "sourcePath": "3D Models/Deep Space Climate Observatory (DSCOVR) (Triana)/Deep Space Climate Observatory (DSCOVR) (Triana).glb",
+    "credit": "NASA / NASA-3D-Resources (Public Domain)"
+  },
+  "soho": {
+    "file": "soho.glb",
+    "bytes": 83268,
+    "sha256": "fac23d6f1032bf08833b08d81a9c945f81e2883ca974f37ff7d99fb94a320d93",
+    "sourcePath": "3D Models/Solar and Heliospheric Observatory/Solar and Heliospheric Observatory.glb",
+    "credit": "NASA / NASA-3D-Resources (Public Domain)"
+  },
+  "mro": {
+    "file": "mro.glb",
+    "bytes": 1219800,
+    "sha256": "0f92872363ebe1984738caa4a5739863b125a1bc890b3c77bff23d8daa406747",
+    "sourcePath": "3D Models/Mars Reconnaissance Orbiter (MRO) (C)/Mars Reconnaissance Orbiter (MRO) (C).glb",
+    "credit": "NASA / NASA-3D-Resources (Public Domain)"
+  },
+  "lro": {
+    "file": "lro.glb",
+    "bytes": 654500,
+    "sha256": "b9547bc7c8c37c44675a80c3c3e27b647a9ff1293cf40030ef36f806b9c616b1",
+    "sourcePath": "3D Models/Lunar Reconnaissance Orbiter (A)/Lunar Reconnaissance Orbiter (A).glb",
+    "credit": "NASA / NASA-3D-Resources (Public Domain)"
+  },
+  "perseverance": {
+    "file": "perseverance.glb",
+    "bytes": 4987176,
+    "sha256": "10db7c03a5e63a5a3b3e7baa6243aa4918ba045fa8ff0a731d0217491adc727f",
+    "sourcePath": "3D Models/Mars 2020 Perseverance Rover/Mars 2020 Perseverance Rover.glb",
+    "credit": "NASA / NASA-3D-Resources (Public Domain)"
+  },
+  "ingenuity": {
+    "file": "ingenuity.glb",
+    "bytes": 2019408,
+    "sha256": "9e5a5398ab335eae7d46335085301ce46fb7de052300b645debe8bac6d39f2b5",
+    "sourcePath": "3D Models/Ingenuity Mars Helicopter/Ingenuity Mars Helicopter.glb",
+    "credit": "NASA / NASA-3D-Resources (Public Domain)"
+  },
+  "apollo-lm": {
+    "file": "apollo-lm.glb",
+    "bytes": 716840,
+    "sha256": "379101dfcee399267addf771709107c35e826b0b9e5233272f123e4c8a585c4e",
+    "sourcePath": "3D Models/Apollo Lunar Module/Apollo Lunar Module.glb",
+    "credit": "NASA / NASA-3D-Resources (Public Domain)"
+  },
+  "insight": {
+    "file": "insight.glb",
+    "bytes": 3949036,
+    "sha256": "298434c885069f49b9e4f1d178e019c7ec2771fe1a9ce21278c70521eb9caac5",
+    "sourcePath": "3D Models/InSight Cruise Lander/InSight Cruise Lander (arm deployed).glb",
+    "credit": "NASA / NASA-3D-Resources (Public Domain)"
+  },
+  "viking": {
+    "file": "viking.glb",
+    "bytes": 1849384,
+    "sha256": "1233dc2c96a1c0b08ca9a20f7ed9c09e0223f06f14f6ae6371349504c1929149",
+    "sourcePath": "3D Models/Viking Lander/Viking Lander.glb",
+    "credit": "NASA / NASA-3D-Resources (Public Domain)"
+  },
+  "huygens": {
+    "file": "huygens.glb",
+    "bytes": 1014092,
+    "sha256": "d2cb317244d4a64eca408bcaf1c908f77c3c25124df2b4d083ec23f5eee14aca",
+    "sourcePath": "3D Models/Cassini-Huygens (A)/Cassini-Huygens (A) (without Cassini).glb",
+    "credit": "NASA / NASA-3D-Resources (Public Domain)"
+  }
+}
