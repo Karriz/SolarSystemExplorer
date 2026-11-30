@@ -24,6 +24,19 @@ import {
   type LaunchCatalogIndex,
   type LaunchSite,
 } from '../spacecraft/launchSites'
+import {
+  GROUND_STATIONS,
+  GROUND_STATION_NETWORK_META,
+  groundStationColor,
+  searchGroundStations,
+  type GroundStation,
+} from '../spacecraft/groundStations'
+import {
+  SURFACE_FEATURE_KIND_META,
+  searchPlanetaryFeatures,
+  surfaceFeatureColor,
+  type SurfaceFeature,
+} from '../planetaryNomenclature'
 import type { SatelliteCategoryFilter } from '../spacecraft/SatelliteLayer'
 import { BodyGroup } from './BodyGroup'
 import { radiusLabel } from './format'
@@ -37,6 +50,7 @@ export type SidebarProps = {
   selectedProbe: SpaceProbe | null
   selectedSurfaceMission: SurfaceMission | null
   selectedLaunchSite: LaunchSite | null
+  selectedGroundStation: GroundStation | null
   pinnedCatalog: CatalogSmallBody[]
   pinnedSatellites: EarthSatellite[]
   pinnedProbes: SpaceProbe[]
@@ -59,6 +73,7 @@ export type SidebarProps = {
   showProbes: boolean
   showSurfaceMissions: boolean
   showLaunchSites: boolean
+  showGroundStations: boolean
   satelliteCategories: SatelliteCategoryFilter
   collapsedParents: Partial<Record<BodyId, boolean>>
   collapsedGroups: Record<string, boolean>
@@ -78,12 +93,15 @@ export type SidebarProps = {
   onChooseProbe: (probe: SpaceProbe) => void
   onChooseSurfaceMission: (mission: SurfaceMission) => void
   onChooseLaunchSite: (site: LaunchSite) => void
+  onChooseGroundStation: (station: GroundStation) => void
+  onChooseFeature: (feature: SurfaceFeature) => void
   onTogglePinCatalog: (body: CatalogSmallBody) => void
   onTogglePinSatellite: (sat: EarthSatellite) => void
   onToggleSatellites: () => void
   onToggleProbes: () => void
   onToggleSurfaceMissions: () => void
   onToggleLaunchSites: () => void
+  onToggleGroundStations: () => void
   onToggleSatelliteCategory: (cat: SatelliteCategory) => void
   onToggleParentMoons: (id: BodyId) => void
   onToggleGroup: (key: string) => void
@@ -122,6 +140,7 @@ export function Sidebar({
   selectedProbe,
   selectedSurfaceMission,
   selectedLaunchSite,
+  selectedGroundStation,
   pinnedCatalog,
   pinnedSatellites,
   pinnedProbes,
@@ -144,6 +163,7 @@ export function Sidebar({
   showProbes,
   showSurfaceMissions,
   showLaunchSites,
+  showGroundStations,
   satelliteCategories,
   collapsedParents,
   collapsedGroups,
@@ -163,12 +183,15 @@ export function Sidebar({
   onChooseProbe,
   onChooseSurfaceMission,
   onChooseLaunchSite,
+  onChooseGroundStation,
+  onChooseFeature,
   onTogglePinCatalog,
   onTogglePinSatellite,
   onToggleSatellites,
   onToggleProbes,
   onToggleSurfaceMissions,
   onToggleLaunchSites,
+  onToggleGroundStations,
   onToggleSatelliteCategory,
   onToggleParentMoons,
   onToggleGroup,
@@ -212,6 +235,16 @@ export function Sidebar({
     return launchIndex.searchSites(query, 6)
   }, [launchIndex, query])
 
+  const groundStationResults = useMemo(() => {
+    if (!query.trim()) return []
+    return searchGroundStations(query, 6)
+  }, [query])
+
+  const featureResults = useMemo(() => {
+    if (!query.trim()) return []
+    return searchPlanetaryFeatures(query, 8)
+  }, [query])
+
   const builtInNames = useMemo(
     () => new Set(bodyOrder.map(id => bodyInfo[id].name.toLowerCase())),
     [],
@@ -234,6 +267,7 @@ export function Sidebar({
   const probesExpanded = !collapsedGroups['space-probes']
   const surfaceExpanded = !collapsedGroups['surface-missions']
   const launchesExpanded = !collapsedGroups['launch-sites']
+  const stationsExpanded = !collapsedGroups['ground-stations']
 
   const anyLoading = catalogState === 'loading' || minorMoonState === 'loading' || satelliteState === 'loading' || probeState === 'loading'
   const hasAnyResults =
@@ -241,6 +275,8 @@ export function Sidebar({
     probeResults.length > 0 ||
     surfaceResults.length > 0 ||
     launchSiteResults.length > 0 ||
+    groundStationResults.length > 0 ||
+    featureResults.length > 0 ||
     satelliteResults.length > 0 ||
     minorMoonResults.length > 0 ||
     catalogResults.length > 0
@@ -332,6 +368,20 @@ export function Sidebar({
               <span className="body-dot" style={{ background: launchSiteColor(site) }} />
               <span className="search-name">{site.name}</span>
               <small>{site.country}</small>
+            </button>
+          ))}
+          {groundStationResults.map(gs => (
+            <button key={gs.id} type="button" onClick={() => onChooseGroundStation(gs)}>
+              <span className="body-dot" style={{ background: groundStationColor(gs) }} />
+              <span className="search-name">{gs.name}</span>
+              <small>{GROUND_STATION_NETWORK_META[gs.network].shortLabel} · {gs.country}</small>
+            </button>
+          ))}
+          {featureResults.map(feat => (
+            <button key={feat.id} type="button" onClick={() => onChooseFeature(feat)}>
+              <span className="body-dot" style={{ background: surfaceFeatureColor(feat) }} />
+              <span className="search-name">{feat.name}</span>
+              <small>{SURFACE_FEATURE_KIND_META[feat.kind].label} · {bodyInfo[feat.body]?.name ?? feat.body}</small>
             </button>
           ))}
           {satelliteResults.map(sat => (
@@ -569,6 +619,43 @@ export function Sidebar({
                         <small>{site.country} · {site.upcomingCount > 0 ? `${site.upcomingCount} next` : `${site.totalLaunches} total`}</small>
                       </span>
                       {selectedLaunchSite?.id === site.id && <span className="row-active-mark" />}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="nav-category nav-category-compact">
+          <div className="nav-category-row">
+            <button
+              type="button"
+              className="nav-category-toggle"
+              aria-expanded={stationsExpanded}
+              onClick={() => onToggleGroup('ground-stations')}
+            >
+              <span>Ground Stations</span>
+              <span className="nav-count">{GROUND_STATIONS.length} {stationsExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}</span>
+            </button>
+            <LayerEyeButton visible={showGroundStations} label="ground stations" onToggle={onToggleGroundStations} />
+          </div>
+          {stationsExpanded && (
+            <div className="satellite-nav-panel">
+              {GROUND_STATIONS.map(gs => (
+                <div key={gs.id} className="body-group">
+                  <div className="body-row-wrap">
+                    <button
+                      type="button"
+                      className={`body-row ${selectedGroundStation?.id === gs.id ? 'active' : ''}`}
+                      onClick={() => onChooseGroundStation(gs)}
+                    >
+                      <span className="body-icon" style={{ '--body-color': groundStationColor(gs) } as CSSProperties} />
+                      <span>
+                        {gs.name}
+                        <small>{GROUND_STATION_NETWORK_META[gs.network].shortLabel} · {gs.country}</small>
+                      </span>
+                      {selectedGroundStation?.id === gs.id && <span className="row-active-mark" />}
                     </button>
                   </div>
                 </div>

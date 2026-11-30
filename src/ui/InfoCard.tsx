@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from 'react'
-import { ArrowLeft, ChevronRight, Focus, Pin, RotateCcw, X } from 'lucide-react'
+import { ArrowLeft, ChevronRight, Focus, Pin, Radio, RotateCcw, X } from 'lucide-react'
 import { atmosphereProfiles, isAtmosphereBody } from '../atmosphereProfiles'
 import { bodyRegistry } from '../bodyRegistry'
 import { cometProfile } from '../CometActivityRenderer'
@@ -18,6 +18,7 @@ import {
   propagateSatellite,
   type EarthSatellite,
 } from '../spacecraft/earthSatellites'
+import { computeSatelliteFootprint } from '../spacecraft/SatelliteLayer'
 import {
   PROBE_CATEGORY_META,
   evaluateProbe,
@@ -34,6 +35,16 @@ import {
   type LaunchSite,
   type UpcomingLaunch,
 } from '../spacecraft/launchSites'
+import {
+  GROUND_STATION_NETWORK_META,
+  groundStationColor,
+  type GroundStation,
+} from '../spacecraft/groundStations'
+import {
+  SURFACE_FEATURE_KIND_META,
+  surfaceFeatureColor,
+  type SurfaceFeature,
+} from '../planetaryNomenclature'
 import { smallBodyProfile } from '../smallBodyProfiles'
 import { surfaceTileSources, type TileBody } from '../surfaceTiles'
 import { isTerrainBody } from '../terrain'
@@ -203,9 +214,11 @@ export type SatelliteInfoCardProps = {
   satellite: EarthSatellite
   date: Date
   isPinned: boolean
+  showVisibilityCone: boolean
   onClose: () => void
   onFocus: (sat: EarthSatellite) => void
   onTogglePin: (sat: EarthSatellite) => void
+  onToggleVisibilityCone: () => void
   onChooseEarth: () => void
   onResetNow: () => void
 }
@@ -214,13 +227,16 @@ export function SatelliteInfoCard({
   satellite,
   date,
   isPinned,
+  showVisibilityCone,
   onClose,
   onFocus,
   onTogglePin,
+  onToggleVisibilityCone,
   onChooseEarth,
   onResetNow,
 }: SatelliteInfoCardProps) {
   const state = propagateSatellite(satellite, date)
+  const footprint = state ? computeSatelliteFootprint(state.altitudeKm) : null
   const catMeta = SATELLITE_CATEGORY_META[satellite.category]
   const epochDate = satellite.epochIso.slice(0, 16).replace('T', ' ') + ' UTC'
   const outOfRange = state ? !state.inValidityWindow : true
@@ -234,6 +250,7 @@ export function SatelliteInfoCard({
       actions={
         <>
           <button type="button" onClick={() => onFocus(satellite)}><Focus size={14} /> Focus</button>
+          <button type="button" className={showVisibilityCone ? '' : 'quiet'} onClick={onToggleVisibilityCone}><Radio size={14} /> {showVisibilityCone ? 'Cone on' : 'Cone'}</button>
           <button type="button" className="quiet" onClick={() => onTogglePin(satellite)}><Pin size={14} /> {isPinned ? 'Pinned' : 'Pin'}</button>
           <button type="button" className="quiet" onClick={onChooseEarth}><ArrowLeft size={14} /> Earth</button>
           {outOfRange && <button type="button" className="quiet" onClick={onResetNow}><RotateCcw size={13} /> Now</button>}
@@ -265,6 +282,9 @@ export function SatelliteInfoCard({
             <StatRow label="Altitude" value={`${Math.round(state.altitudeKm).toLocaleString()} km`} />
             <StatRow label="Speed" value={`${state.speedKmS.toFixed(2)} km/s`} />
             <StatRow label="Ground track" value={formatLatLon(state.latitudeDeg, state.longitudeDeg)} />
+            {footprint && (
+              <StatRow label="Horizon radius" value={`${Math.round(footprint.groundRadiusKm).toLocaleString()} km`} />
+            )}
           </>
         )}
         <StatRow label="Perigee × Apogee" value={`${Math.round(satellite.perigeeKm).toLocaleString()} × ${Math.round(satellite.apogeeKm).toLocaleString()} km`} />
@@ -491,6 +511,92 @@ export function LaunchSiteInfoCard({
           ))}
         </div>
       )}
+    </InfoCardShell>
+  )
+}
+
+export type GroundStationInfoCardProps = {
+  station: GroundStation
+  onClose: () => void
+  onFocus: (station: GroundStation) => void
+  onChooseEarth: () => void
+}
+
+export function GroundStationInfoCard({
+  station,
+  onClose,
+  onFocus,
+  onChooseEarth,
+}: GroundStationInfoCardProps) {
+  const netMeta = GROUND_STATION_NETWORK_META[station.network]
+  return (
+    <InfoCardShell
+      title={station.name}
+      subtitle={`${netMeta.label} · ${station.country}`}
+      color={groundStationColor(station)}
+      onClose={onClose}
+      actions={
+        <>
+          <button type="button" onClick={() => onFocus(station)}><Focus size={14} /> Focus</button>
+          <button type="button" className="quiet" onClick={onChooseEarth}><ArrowLeft size={14} /> Earth</button>
+        </>
+      }
+      sources={
+        <div className="surface-source">
+          Operator: {station.agency} · {station.notes}
+        </div>
+      }
+    >
+      <div className="info-stats">
+        <StatRow label="Role" value={station.role} />
+        <StatRow label="Coordinates" value={formatLatLon(station.lat, station.lon)} />
+        <StatRow label="Elevation" value={`${station.elevationM.toLocaleString()} m`} />
+        <StatRow label="Antennas" value={station.antennas.join(', ')} />
+        <StatRow label="Bands" value={station.bands} />
+      </div>
+    </InfoCardShell>
+  )
+}
+
+export type SurfaceFeatureInfoCardProps = {
+  feature: SurfaceFeature
+  onClose: () => void
+  onFocus: (feature: SurfaceFeature) => void
+  onChooseBody: (id: BodyId) => void
+}
+
+export function SurfaceFeatureInfoCard({
+  feature,
+  onClose,
+  onFocus,
+  onChooseBody,
+}: SurfaceFeatureInfoCardProps) {
+  const kindMeta = SURFACE_FEATURE_KIND_META[feature.kind]
+  const bodyName = bodyInfo[feature.body]?.name ?? feature.body
+  return (
+    <InfoCardShell
+      title={feature.name}
+      subtitle={`${kindMeta.label} · ${bodyName}`}
+      color={surfaceFeatureColor(feature)}
+      onClose={onClose}
+      actions={
+        <>
+          <button type="button" onClick={() => onFocus(feature)}><Focus size={14} /> Focus</button>
+          <button type="button" className="quiet" onClick={() => onChooseBody(feature.body)}><ArrowLeft size={14} /> {bodyName}</button>
+        </>
+      }
+      sources={
+        <div className="surface-source">
+          Nomenclature: <a href="https://planetarynames.wr.usgs.gov/" target="_blank" rel="noreferrer">IAU / USGS Gazetteer of Planetary Nomenclature</a>
+        </div>
+      }
+    >
+      <p className="info-description">{feature.description}</p>
+      <div className="info-stats">
+        <StatRow label="Coordinates" value={formatLatLon(feature.lat, feature.lon)} />
+        <StatRow label="Extent" value={`${feature.diameterKm.toLocaleString()} km`} />
+        <StatRow label="Body" value={bodyName} />
+      </div>
     </InfoCardShell>
   )
 }

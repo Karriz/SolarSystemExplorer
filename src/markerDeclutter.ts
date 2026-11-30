@@ -60,6 +60,8 @@ export type MarkerKind =
   | 'satellite'
   | 'surface-mission'
   | 'launch-site'
+  | 'ground-station'
+  | 'surface-feature'
 
 export type DeclutterInput = {
   id: string
@@ -116,7 +118,10 @@ function minIconSeparation(kind: MarkerKind): number {
       return 16
     case 'surface-mission':
     case 'launch-site':
+    case 'ground-station':
       return 18
+    case 'surface-feature':
+      return 26
   }
 }
 

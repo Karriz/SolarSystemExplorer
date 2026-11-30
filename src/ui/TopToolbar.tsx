@@ -17,11 +17,14 @@ export type TopToolbarProps = {
   showBelts: boolean
   hasSmallBodies: boolean
   showSatellites: boolean
+  showSatelliteCone: boolean
   satelliteCategories: SatelliteCategoryFilter
   constellationState: 'idle' | 'loading' | 'ready' | 'error'
   showProbes: boolean
   showSurfaceMissions: boolean
   showLaunchSites: boolean
+  showGroundStations: boolean
+  showNomenclature: boolean
   onToggleSidebar: () => void
   onOverview: () => void
   onToggleLabels: () => void
@@ -29,10 +32,13 @@ export type TopToolbarProps = {
   onToggleOrbitGroup: (group: keyof OrbitFilter) => void
   onToggleBelts: () => void
   onToggleSatellites: () => void
+  onToggleSatelliteCone: () => void
   onToggleSatelliteCategory: (cat: SatelliteCategory) => void
   onToggleProbes: () => void
   onToggleSurfaceMissions: () => void
   onToggleLaunchSites: () => void
+  onToggleGroundStations: () => void
+  onToggleNomenclature: () => void
 }
 
 function ToggleRow({
@@ -71,11 +77,14 @@ export function TopToolbar({
   showBelts,
   hasSmallBodies,
   showSatellites,
+  showSatelliteCone,
   satelliteCategories,
   constellationState,
   showProbes,
   showSurfaceMissions,
   showLaunchSites,
+  showGroundStations,
+  showNomenclature,
   onToggleSidebar,
   onOverview,
   onToggleLabels,
@@ -83,10 +92,13 @@ export function TopToolbar({
   onToggleOrbitGroup,
   onToggleBelts,
   onToggleSatellites,
+  onToggleSatelliteCone,
   onToggleSatelliteCategory,
   onToggleProbes,
   onToggleSurfaceMissions,
   onToggleLaunchSites,
+  onToggleGroundStations,
+  onToggleNomenclature,
 }: TopToolbarProps) {
   const [openMenu, setOpenMenu] = useState<'layers' | 'help' | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -116,7 +128,9 @@ export function TopToolbar({
     (showSatellites ? 1 : 0) +
     (showProbes ? 1 : 0) +
     (showSurfaceMissions ? 1 : 0) +
-    (showLaunchSites ? 1 : 0)
+    (showLaunchSites ? 1 : 0) +
+    (showGroundStations ? 1 : 0) +
+    (showNomenclature ? 1 : 0)
 
   return (
     <div ref={rootRef} className={`top-toolbar ${sidebarOpen ? 'sidebar-open' : ''}`}>
@@ -191,6 +205,7 @@ export function TopToolbar({
           <div className="popover-section">
             <div className="popover-heading">Display</div>
             <ToggleRow label="Labels & markers" checked={showLabels} onToggle={onToggleLabels} />
+            <ToggleRow label="Planetary landmarks" checked={showNomenclature} onToggle={onToggleNomenclature} />
             <ToggleRow label="Asteroid & Kuiper belts" checked={showBelts} onToggle={onToggleBelts} />
           </div>
 
@@ -199,6 +214,7 @@ export function TopToolbar({
             <ToggleRow label="Earth satellites" checked={showSatellites} onToggle={onToggleSatellites} />
             {showSatellites && (
               <div className="layer-chips-block">
+                <ToggleRow label="Visibility cone (selected)" checked={showSatelliteCone} onToggle={onToggleSatelliteCone} />
                 <div className="chip-grid">
                   {CORE_SATELLITE_CATEGORIES.map(cat => (
                     <button
@@ -235,6 +251,7 @@ export function TopToolbar({
             <ToggleRow label="Deep-space probes" checked={showProbes} onToggle={onToggleProbes} />
             <ToggleRow label="Landing sites & rovers" checked={showSurfaceMissions} onToggle={onToggleSurfaceMissions} />
             <ToggleRow label="Launch sites" checked={showLaunchSites} onToggle={onToggleLaunchSites} />
+            <ToggleRow label="Ground stations" checked={showGroundStations} onToggle={onToggleGroundStations} />
           </div>
         </div>
       )}

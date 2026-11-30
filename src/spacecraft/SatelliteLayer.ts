@@ -20,6 +20,50 @@ import {
 
 export type SatelliteCategoryFilter = Record<SatelliteCategory, boolean>
 
+export type SatelliteFootprint = {
+  /** Earth central half-angle of the visibility footprint (radians). */
+  centralAngleRad: number
+  /** Great-circle ground radius on Earth's surface (km). */
+  groundRadiusKm: number
+  /** Cone base radius in AU (radius of the horizon circle on Earth). */
+  rimRadiusAu: number
+  /** Distance from Earth center to the horizon circle plane (AU). */
+  rimCenterDistAu: number
+  /** Axial cone height from satellite apex to horizon circle plane (AU). */
+  coneHeightAu: number
+}
+
+/**
+ * Compute the spherical horizon visibility footprint of an Earth satellite
+ * at `altitudeKm` above Earth's mean radius for a given minimum ground elevation
+ * angle (defaults to 0 deg geometric horizon).
+ */
+export function computeSatelliteFootprint(
+  altitudeKm: number,
+  minElevationDeg = 0,
+): SatelliteFootprint | null {
+  if (!Number.isFinite(altitudeKm) || altitudeKm <= 1) return null
+  const rEarth = EARTH_MEAN_RADIUS_KM
+  const rSat = rEarth + altitudeKm
+  const elev = Math.max(0, Math.min(89, minElevationDeg)) * (Math.PI / 180)
+  const ratio = (rEarth * Math.cos(elev)) / rSat
+  if (ratio >= 1) return null
+  const centralAngleRad = Math.max(0, Math.acos(ratio) - elev)
+  const groundRadiusKm = rEarth * centralAngleRad
+  // Lift the rim slightly (+0.2%) above mean radius so it clears Earth terrain without z-fighting.
+  const rRimSphere = (rEarth * 1.002) / AU_KM
+  const rimRadiusAu = rRimSphere * Math.sin(centralAngleRad)
+  const rimCenterDistAu = rRimSphere * Math.cos(centralAngleRad)
+  const coneHeightAu = Math.max(1e-10, rSat / AU_KM - rimCenterDistAu)
+  return {
+    centralAngleRad,
+    groundRadiusKm,
+    rimRadiusAu,
+    rimCenterDistAu,
+    coneHeightAu,
+  }
+}
+
 export function defaultSatelliteCategoryFilter(): SatelliteCategoryFilter {
   const filter = {} as SatelliteCategoryFilter
   for (const cat of SATELLITE_CATEGORIES) {
@@ -40,6 +84,8 @@ const _nadir = new THREE.Vector3()
 const _vel = new THREE.Vector3()
 const _right = new THREE.Vector3()
 const _basis = new THREE.Matrix4()
+const _coneUp = new THREE.Vector3(0, -1, 0)
+const _coneQuat = new THREE.Quaternion()
 
 function createPointSpriteTexture(): THREE.CanvasTexture {
   const size = 64
@@ -73,7 +119,14 @@ export class SatelliteLayer {
   private index: EarthSatelliteCatalogIndex | null = null
   private enabled = false
   private showOrbits = true
+  private showVisibilityCone = false
   private categoryFilter: SatelliteCategoryFilter = defaultSatelliteCategoryFilter()
+
+  private coneGroup: THREE.Group | null = null
+  private coneMeshMat: THREE.MeshBasicMaterial | null = null
+  private coneRimMat: THREE.LineBasicMaterial | null = null
+  private coneNadirMat: THREE.LineBasicMaterial | null = null
+  private coneNadirLine: THREE.Line | null = null
 
   private points: THREE.Points | null = null
   private pointsMaterial: THREE.PointsMaterial | null = null
@@ -155,6 +208,13 @@ export class SatelliteLayer {
     this.showOrbits = show
     this.syncOrbitVisibility()
   }
+
+  setShowVisibilityCone(show: boolean) {
+    this.showVisibilityCone = show
+    if (!show && this.coneGroup) this.coneGroup.visible = false
+  }
+
+  isShowVisibilityCone(): boolean { return this.showVisibilityCone }
 
   setCategoryFilter(patch: Partial<SatelliteCategoryFilter>) {
     this.categoryFilter = { ...this.categoryFilter, ...patch }
@@ -281,6 +341,74 @@ export class SatelliteLayer {
     }
   }
 
+  private ensureConeGroup(): THREE.Group {
+    if (this.coneGroup) return this.coneGroup
+    const group = new THREE.Group()
+    group.name = 'satellite-visibility-cone'
+
+    // Unit open-ended cone: apex at y = 0, base circle of radius 1 at y = -1
+    const coneGeo = new THREE.ConeGeometry(1, 1, 72, 1, true)
+    coneGeo.translate(0, -0.5, 0)
+    this.coneMeshMat = new THREE.MeshBasicMaterial({
+      color: '#38bdf8',
+      transparent: true,
+      opacity: 0.13,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+    const coneMesh = new THREE.Mesh(coneGeo, this.coneMeshMat)
+    coneMesh.renderOrder = 2
+    group.add(coneMesh)
+
+    // Horizon footprint ring at y = -1, radius = 1
+    const segs = 96
+    const rimPts: THREE.Vector3[] = []
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2
+      rimPts.push(new THREE.Vector3(Math.cos(a), -1, Math.sin(a)))
+    }
+    const rimGeo = new THREE.BufferGeometry().setFromPoints(rimPts)
+    this.coneRimMat = new THREE.LineBasicMaterial({
+      color: '#38bdf8',
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+    })
+    const rimLoop = new THREE.LineLoop(rimGeo, this.coneRimMat)
+    rimLoop.renderOrder = 3
+    group.add(rimLoop)
+
+    // Nadir ray from satellite apex (0,0,0) toward sub-satellite point (scaled in update)
+    const nadirGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0, -1, 0),
+    ])
+    this.coneNadirMat = new THREE.LineBasicMaterial({
+      color: '#38bdf8',
+      transparent: true,
+      opacity: 0.35,
+      depthWrite: false,
+    })
+    this.coneNadirLine = new THREE.Line(nadirGeo, this.coneNadirMat)
+    group.add(this.coneNadirLine)
+
+    group.visible = false
+    this.scene.add(group)
+    this.coneGroup = group
+    return group
+  }
+
+  private disposeConeGroup() {
+    if (!this.coneGroup) return
+    this.scene.remove(this.coneGroup)
+    disposeObject3D(this.coneGroup)
+    this.coneGroup = null
+    this.coneMeshMat = null
+    this.coneRimMat = null
+    this.coneNadirMat = null
+    this.coneNadirLine = null
+  }
+
   private clearFocusedMesh() {
     this.glbLoadToken++
     if (this.focusedGroup) {
@@ -367,11 +495,12 @@ export class SatelliteLayer {
       entry.orbitLine.place(earthWorldPos, sceneOrigin)
     }
 
-    // Update focused 3D spacecraft position & LVLH orientation
+    // Update focused 3D spacecraft position, LVLH orientation, and optional visibility cone
+    let coneShown = false
     if (this.focusedGroup && this.focusedSatId) {
       const sat = this.index.byId.get(this.focusedSatId)
       const state = sat ? propagateSatellite(sat, date) : null
-      if (state) {
+      if (state && sat) {
         this.focusedGroup.visible = true
         this.focusedGroup.position
           .set(
@@ -390,9 +519,32 @@ export class SatelliteLayer {
           _basis.makeBasis(_right, _nadir.clone().negate(), _vel)
           this.focusedGroup.quaternion.setFromRotationMatrix(_basis)
         }
+
+        if (this.showVisibilityCone) {
+          const fp = computeSatelliteFootprint(state.altitudeKm)
+          if (fp) {
+            const cone = this.ensureConeGroup()
+            cone.position.copy(this.focusedGroup.position)
+            _coneQuat.setFromUnitVectors(_coneUp, _nadir)
+            cone.quaternion.copy(_coneQuat)
+            cone.scale.set(fp.rimRadiusAu, fp.coneHeightAu, fp.rimRadiusAu)
+            this.coneMeshMat?.color.set(sat.color)
+            this.coneRimMat?.color.set(sat.color)
+            this.coneNadirMat?.color.set(sat.color)
+            if (this.coneNadirLine) {
+              const altAu = state.altitudeKm / AU_KM
+              this.coneNadirLine.scale.set(1, Math.min(1, altAu / fp.coneHeightAu), 1)
+            }
+            cone.visible = true
+            coneShown = true
+          }
+        }
       } else {
         this.focusedGroup.visible = false
       }
+    }
+    if (!coneShown && this.coneGroup) {
+      this.coneGroup.visible = false
     }
 
     return inWindow
@@ -597,6 +749,7 @@ export class SatelliteLayer {
 
   dispose() {
     this.clearFocusedMesh()
+    this.disposeConeGroup()
     for (const id of [...this.activeOrbits.keys()]) this.removeOrbitEntry(id)
     this.disposePointCloud()
     this.scene.remove(this.group)

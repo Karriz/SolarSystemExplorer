@@ -8,10 +8,12 @@ const SUN_RADIUS_KM = bodyInfo.sun.radiusKm
 /** Mean Bond albedo and linear sRGB tint for planetshine reflection. */
 const REFLECTOR_PROFILES: Partial<Record<BodyId, { bondAlbedo: number; color: readonly [number, number, number] }>> = {
   earth: { bondAlbedo: 0.306, color: [0.46, 0.66, 0.96] },
+  mars: { bondAlbedo: 0.250, color: [0.92, 0.56, 0.36] },
   jupiter: { bondAlbedo: 0.503, color: [0.92, 0.80, 0.64] },
   saturn: { bondAlbedo: 0.342, color: [0.95, 0.86, 0.65] },
   uranus: { bondAlbedo: 0.300, color: [0.68, 0.88, 0.90] },
   neptune: { bondAlbedo: 0.290, color: [0.56, 0.78, 0.92] },
+  pluto: { bondAlbedo: 0.720, color: [0.88, 0.78, 0.68] },
 }
 
 export type PlanetaryLightingState = ReturnType<typeof planetaryLightingState>

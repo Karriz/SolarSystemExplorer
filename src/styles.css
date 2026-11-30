@@ -890,7 +890,9 @@ summary:focus-visible {
 }
 
 .marker-kind-surface,
-.marker-kind-launch {
+.marker-kind-launch,
+.marker-kind-station,
+.marker-kind-feature {
   color: rgba(212, 230, 242, 0.9);
   z-index: 2;
 }
@@ -960,6 +962,25 @@ summary:focus-visible {
   box-shadow: 0 0 0 1px rgba(6, 17, 27, 0.75), 0 0 6px color-mix(in srgb, var(--body-color), transparent 45%);
 }
 
+.marker-kind-station .marker-point {
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 1px;
+  transform: rotate(45deg);
+  background: rgba(6, 17, 27, 0.9);
+  border: 1.5px solid var(--body-color);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--body-color), transparent 45%);
+}
+
+.marker-kind-feature .marker-point {
+  width: 4.5px;
+  height: 4.5px;
+  border-radius: 999px;
+  background: var(--body-color);
+  border: 1px solid rgba(6, 17, 27, 0.85);
+  opacity: 0.85;
+}
+
 .marker:hover .marker-point,
 .marker.selected .marker-point {
   border-color: #fff;
@@ -1018,9 +1039,17 @@ summary:focus-visible {
 
 .marker-kind-small .marker-label,
 .marker-kind-surface .marker-label,
-.marker-kind-launch .marker-label {
+.marker-kind-launch .marker-label,
+.marker-kind-station .marker-label {
   font-size: 10px;
   font-weight: 500;
+}
+
+.marker-kind-feature .marker-label {
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  opacity: 0.9;
 }
 
 .marker-kind-craft .marker-label {

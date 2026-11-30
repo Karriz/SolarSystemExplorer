@@ -9,6 +9,7 @@ import {
   satelliteParents,
   type BodyId,
 } from './bodyRegistry.ts'
+import { lunarOffsetJ2000Au } from './lunarEphemeris.ts'
 
 export { bodyInfo, bodyOrder, parentOf, planetOrder, satelliteOrder, satelliteParents }
 export type { BodyId }
@@ -323,18 +324,9 @@ export function orbitPathAt(id: BodyId, date: Date, samples = 240): Vec3[] {
   return Array.from({ length: samples }, (_, i) => planetPosition(id, date, 2 * Math.PI * i / samples))
 }
 
-// The lunar model is a simple inclined circular orbit for this first visual prototype.
+// Truncated ELP-2000/82 (Meeus Ch. 47) geocentric lunar position precessed to J2000 ecliptic.
 function moonOffset(date: Date): Vec3 {
-  const days = julianDate(date) - 2451545
-  const phase = (218.316 + 360 * days / 27.321661) * DEG
-  const node = (125.08 - 0.052954 * days) * DEG
-  const inc = 5.145 * DEG
-  const r = 384400 / AU_KM
-  return {
-    x: r * (Math.cos(node) * Math.cos(phase) - Math.sin(node) * Math.sin(phase) * Math.cos(inc)),
-    y: r * Math.sin(phase) * Math.sin(inc),
-    z: -r * (Math.sin(node) * Math.cos(phase) + Math.cos(node) * Math.sin(phase) * Math.cos(inc)),
-  }
+  return lunarOffsetJ2000Au(julianDate(date))
 }
 
 /** Heliocentric orbit point displaced along the orbit by an eccentric (or
