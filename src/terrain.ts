@@ -89,65 +89,133 @@ export function terrainChildren({ z, x, y }: TileAddress): TileAddress[] {
 /** Input rows run north to south; UVs address the existing global color map. */
 export function terrainGeometry(bounds: TileBounds, heights: Float32Array, size: number,
   referenceRadius: number, renderRadius: number, exaggeration: number, origin = new THREE.Vector3()): THREE.BufferGeometry {
-  const positions: number[] = [], uvs: number[] = [], indices: number[] = [], coverage: number[] = []
   const { west, east, north, south } = bounds
   const span = Math.max(east - west, north - south)
-  for (let r = 0; r < size; r++) for (let c = 0; c < size; c++) {
-    const lon = west + (east - west) * c / (size - 1), lat = north + (south - north) * r / (size - 1)
-    const phi = lon * Math.PI / 180, theta = lat * Math.PI / 180
-    const height = heights[r * size + c]
-    const radius = (referenceRadius + (Number.isFinite(height) ? height : 0) * exaggeration) / renderRadius
-    coverage.push(Number.isFinite(height) ? 1 : 0)
-    positions.push(radius * Math.cos(theta) * Math.cos(phi), radius * Math.sin(theta),
-      -radius * Math.cos(theta) * Math.sin(phi))
-    uvs.push((lon + 180) / 360, (lat + 90) / 180)
-    if (r < size - 1 && c < size - 1) {
-      const a = r * size + c
-      indices.push(a, a + size, a + 1, a + 1, a + size, a + size + 1)
+  const gridCount = size * size
+  const edgeCount = 4 * (size - 1)
+  const totalVerts = gridCount + edgeCount
+  const gridIdxCount = 6 * (size - 1) * (size - 1)
+  const totalIdx = gridIdxCount + 6 * edgeCount
+
+  const positions = new Float32Array(totalVerts * 3)
+  const uvs = new Float32Array(totalVerts * 2)
+  const coverage = new Float32Array(totalVerts)
+  const skirt = new Float32Array(totalVerts)
+  skirt.fill(1, gridCount)
+  const indices = totalVerts <= 65535 ? new Uint16Array(totalIdx) : new Uint32Array(totalIdx)
+
+  const ox = origin.x, oy = origin.y, oz = origin.z
+  const invSize = 1 / (size - 1)
+  const lonSpan = east - west, latSpan = south - north
+  const deg = Math.PI / 180
+  const invRender = 1 / renderRadius
+
+  // Precompute cos/sin for columns (longitude) to avoid redundant trig per row.
+  const cosPhi = new Float64Array(size)
+  const sinPhi = new Float64Array(size)
+  const colU = new Float32Array(size)
+  for (let c = 0; c < size; c++) {
+    const lon = west + lonSpan * c * invSize
+    const phi = lon * deg
+    cosPhi[c] = Math.cos(phi)
+    sinPhi[c] = Math.sin(phi)
+    colU[c] = (lon + 180) / 360
+  }
+
+  let idxOffset = 0
+  for (let r = 0; r < size; r++) {
+    const lat = north + latSpan * r * invSize
+    const theta = lat * deg
+    const ct = Math.cos(theta), st = Math.sin(theta)
+    const vUv = (lat + 90) / 180
+    const rowBase = r * size
+    for (let c = 0; c < size; c++) {
+      const i = rowBase + c
+      const height = heights[i]
+      const finite = Number.isFinite(height)
+      const radius = (referenceRadius + (finite ? height : 0) * exaggeration) * invRender
+      coverage[i] = finite ? 1 : 0
+      const rct = radius * ct
+      const p3 = i * 3
+      positions[p3] = rct * cosPhi[c] - ox
+      positions[p3 + 1] = radius * st - oy
+      positions[p3 + 2] = -rct * sinPhi[c] - oz
+      const u2 = i * 2
+      uvs[u2] = colU[c]
+      uvs[u2 + 1] = vUv
+      if (r < size - 1 && c < size - 1) {
+        indices[idxOffset++] = i
+        indices[idxOffset++] = i + size
+        indices[idxOffset++] = i + 1
+        indices[idxOffset++] = i + 1
+        indices[idxOffset++] = i + size
+        indices[idxOffset++] = i + size + 1
+      }
     }
   }
+
   const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions.map((v, i) => v - origin.getComponent(i % 3)), 3))
-  geometry.setIndex(indices)
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geometry.setIndex(new THREE.BufferAttribute(indices.subarray(0, gridIdxCount), 1))
   geometry.computeVertexNormals()
-  const normals = Array.from(geometry.getAttribute('normal').array)
+  const normalAttr = geometry.getAttribute('normal') as THREE.BufferAttribute
+  const normals = normalAttr.array as Float32Array
+
   // Every longitude converges to the same pole. Per-tile triangle normals at
   // that singular row otherwise point in different azimuths and form bright
   // radial wedges even when the measured heights are identical.
   for (const row of [north === 90 ? 0 : -1, south === -90 ? size - 1 : -1]) if (row >= 0) {
     for (let c = 0; c < size; c++) {
-      const i = row * size + c, v = new THREE.Vector3(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]).normalize()
-      normals[i * 3] = v.x; normals[i * 3 + 1] = v.y; normals[i * 3 + 2] = v.z
+      const i = row * size + c, p3 = i * 3
+      const wx = positions[p3] + ox, wy = positions[p3 + 1] + oy, wz = positions[p3 + 2] + oz
+      const invLen = 1 / (Math.hypot(wx, wy, wz) || 1)
+      normals[p3] = wx * invLen
+      normals[p3 + 1] = wy * invLen
+      normals[p3 + 2] = wz * invLen
     }
   }
+
   // Skirts cover mixed-LOD boundaries; preserve the surface's computed normals.
-  const edge = [
-    ...Array.from({ length: size }, (_, c) => c),
-    ...Array.from({ length: size - 1 }, (_, r) => (r + 1) * size + size - 1),
-    ...Array.from({ length: size - 1 }, (_, c) => size * size - 2 - c),
-    ...Array.from({ length: size - 2 }, (_, r) => (size - 2 - r) * size),
-  ]
-  const skirtDepth = Math.max(1500, referenceRadius * (1 - Math.cos(span / (size - 1) * Math.PI / 180))) * exaggeration
-  for (const i of edge) {
-    const v = new THREE.Vector3(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2])
-    v.setLength(v.length() - skirtDepth / renderRadius)
-    positions.push(v.x, v.y, v.z)
-    uvs.push(uvs[i * 2], uvs[i * 2 + 1])
-    normals.push(normals[i * 3], normals[i * 3 + 1], normals[i * 3 + 2])
-    coverage.push(coverage[i])
+  const edge = new Int32Array(edgeCount)
+  let e = 0
+  for (let c = 0; c < size; c++) edge[e++] = c
+  for (let r = 1; r < size; r++) edge[e++] = r * size + size - 1
+  for (let c = size - 2; c >= 0; c--) edge[e++] = (size - 1) * size + c
+  for (let r = size - 2; r >= 1; r--) edge[e++] = r * size
+
+  const skirtDrop = Math.max(1500, referenceRadius * (1 - Math.cos(span * invSize * deg))) * exaggeration * invRender
+  for (let k = 0; k < edgeCount; k++) {
+    const src = edge[k]
+    const dst = gridCount + k
+    const s3 = src * 3, d3 = dst * 3
+    const wx = positions[s3] + ox, wy = positions[s3 + 1] + oy, wz = positions[s3 + 2] + oz
+    const len = Math.hypot(wx, wy, wz) || 1
+    const scale = (len - skirtDrop) / len
+    positions[d3] = wx * scale - ox
+    positions[d3 + 1] = wy * scale - oy
+    positions[d3 + 2] = wz * scale - oz
+    normals[d3] = normals[s3]
+    normals[d3 + 1] = normals[s3 + 1]
+    normals[d3 + 2] = normals[s3 + 2]
+    uvs[dst * 2] = uvs[src * 2]
+    uvs[dst * 2 + 1] = uvs[src * 2 + 1]
+    coverage[dst] = coverage[src]
   }
-  for (let i = 0; i < edge.length; i++) {
-    const j = (i + 1) % edge.length, a = edge[i], b = edge[j], c = size * size + i, d = size * size + j
-    indices.push(a, b, c, b, d, c)
+  for (let k = 0; k < edgeCount; k++) {
+    const next = (k + 1) % edgeCount
+    const a = edge[k], b = edge[next], c = gridCount + k, d = gridCount + next
+    indices[idxOffset++] = a
+    indices[idxOffset++] = b
+    indices[idxOffset++] = c
+    indices[idxOffset++] = b
+    indices[idxOffset++] = d
+    indices[idxOffset++] = c
   }
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions.map((v, i) => v - origin.getComponent(i % 3)), 3))
-  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3))
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
-  geometry.setAttribute('terrainCoverage', new THREE.Float32BufferAttribute(coverage, 1))
-  const skirt = new Float32Array(positions.length / 3)
-  skirt.fill(1, size * size)
+
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
+  geometry.setAttribute('terrainCoverage', new THREE.BufferAttribute(coverage, 1))
   geometry.setAttribute('terrainSkirt', new THREE.BufferAttribute(skirt, 1))
-  geometry.setIndex(indices)
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1))
   geometry.computeBoundingSphere()
   return geometry
 }

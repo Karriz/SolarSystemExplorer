@@ -14,6 +14,7 @@ import type { TileAddress, TileBounds } from './surfaceTiles.ts'
 import type { AtmosphericLighting } from './AtmosphereRenderer.ts'
 import { configureAtmosphericLighting } from './atmosphericLighting.ts'
 import { configurePlanetaryLighting, type PlanetaryLightingState } from './planetaryLighting.ts'
+import { referenceSphereSurface } from './terrainSurface.ts'
 
 export const earthRenderProfile: SolidSurfaceProfile = {
   id: 'earth', detail: EARTH_DETAIL_PROFILE, cubeColorSampling: false, originalColorWidth: 5400,
@@ -39,6 +40,7 @@ export class EarthSurfaceRenderer {
     night: { value: this.placeholder as THREE.Texture },
     nightReady: { value: 0 },
     sunDir: { value: new THREE.Vector3(1, 0, 0) },
+    featuresActive: { value: 1 },
   }
   private readonly shade
   private readonly material: THREE.MeshStandardMaterial
@@ -48,7 +50,7 @@ export class EarthSurfaceRenderer {
   private colorMode: SurfaceColorMode = 'loading'
   private lakeHeights = new Map<string, number>()
   private lakeAttempts = new Map<string, number>()
-  private maskPlan: EarthMaskRequest[] = []
+  private maskHistory = new Map<string, EarthMaskRequest>()
   private globalError = false
   private readonly body: THREE.Mesh
   readonly state: SurfaceState
@@ -74,6 +76,9 @@ export class EarthSurfaceRenderer {
     // Shared clipping/depth contract; appearance masks do not alter depth programs.
     configureEarthSurfaceMaterial(body.customDepthMaterial, state, this.materialState, 149_597_870_700, true)
     this.terrain = new RegionalTerrainLayer(body, 'earth', state, this)
+    // Weld the outermost regional perimeter smoothly to the reference sphere so
+    // high mountain belts never show vertical cliff steps during orbital descent.
+    this.terrain.setFallbackSurface(referenceSphereSurface, () => 'earth-sphere')
     this.features = new EarthFeatureLayer(this.terrain.group, this.vectors, this.materialState, atmosphericLighting, planetaryLighting)
     earthPilotSources().forEach(source => this.terrain.addSource(source))
   }
@@ -182,9 +187,12 @@ export class EarthSurfaceRenderer {
     if (this.planetaryLighting) this.materialState.sunDir.value.copy(this.planetaryLighting.plSunDir.value)
     this.body.updateWorldMatrix(true, false)
     this.shade.camera.value.copy(this.body.worldToLocal(camera.position.clone()))
-    if (!selected) { this.lakeHeights.clear(); this.lakeAttempts.clear(); this.maskPlan = []; this.features.clear() }
+    if (!selected) { this.lakeHeights.clear(); this.lakeAttempts.clear(); this.maskHistory.clear(); this.features.clear() }
   }
-  setFeaturesEnabled(enabled: boolean) { this.features.setEnabled(enabled) }
+  setFeaturesEnabled(enabled: boolean) {
+    this.features.setEnabled(enabled)
+    this.materialState.featuresActive.value = enabled ? 1 : 0
+  }
   featuresEnabled() { return this.features.isEnabled() }
   updateFeatures(tiles: VisibleEarthTile[], altitudeMeters: number, now: number, selected: boolean) {
     this.features.update(tiles, altitudeMeters, now, selected)
@@ -210,7 +218,16 @@ export class EarthSurfaceRenderer {
     }
   }
   prepare(addresses: { address: TileAddress; pixels: number }[], now: number, focus: { lon: number; lat: number }) {
-    const requests = this.maskPlan = planEarthMasks(addresses, this.maskPlan)
+    const previous = [...this.maskHistory.values()]
+    const requests = planEarthMasks(addresses, previous)
+    for (const r of requests) {
+      const k = `${r.address.z}/${r.address.x}/${r.address.y}`
+      this.maskHistory.delete(k)
+      this.maskHistory.set(k, r)
+    }
+    while (this.maskHistory.size > 256) {
+      this.maskHistory.delete(this.maskHistory.keys().next().value!)
+    }
     this.vectors.update(requests, now, focus)
     for (const { address } of addresses) {
       const mask = this.vectors.entry(address)?.mask
@@ -303,7 +320,7 @@ export class EarthSurfaceRenderer {
     this.nightTexture?.dispose(); this.nightTexture = null
     this.materialState.night.value = this.placeholder
     this.materialState.nightReady.value = 0
-    this.lakeHeights.clear(); this.lakeAttempts.clear()
+    this.lakeHeights.clear(); this.lakeAttempts.clear(); this.maskHistory.clear()
     for (const layer of [{ map: this.state.detailMap, ready: this.state.detailMapReady }, { map: this.state.mediumDetailMap, ready: this.state.mediumDetailReady }]) {
       layer.map.value?.dispose(); layer.map.value = null; layer.ready.value = 0
     }
@@ -315,7 +332,15 @@ export class EarthSurfaceRenderer {
 export function planEarthMasks(patches: { address: TileAddress; pixels: number }[], previous: EarthMaskRequest[] = []): EarthMaskRequest[] {
   const retained = new Map(previous.map(r => [`${r.address.z}/${r.address.x}/${r.address.y}`, r]))
   let texels = 0
-  const ordered = [...patches].sort((a, b) => b.pixels - a.pixels)
+  // Stabilize budget priority for tiles with already-built higher resolutions so
+  // small camera movements never swap texel budgets back and forth between peers.
+  const ordered = [...patches].sort((a, b) => {
+    const ka = `${a.address.z}/${a.address.x}/${a.address.y}`
+    const kb = `${b.address.z}/${b.address.x}/${b.address.y}`
+    const wa = a.pixels * (retained.get(ka)?.size ? 1 + (retained.get(ka)!.size / 1024) * 0.08 : 1)
+    const wb = b.pixels * (retained.get(kb)?.size ? 1 + (retained.get(kb)!.size / 1024) * 0.08 : 1)
+    return wb - wa
+  })
   return ordered.map(({ address, pixels }, index) => {
     let size = pixels > 900 ? 1024 : pixels > 300 ? 512 : pixels > 100 ? 256 : 128
     const old = retained.get(`${address.z}/${address.x}/${address.y}`)

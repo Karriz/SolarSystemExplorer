@@ -8,9 +8,9 @@ import type { EarthMaskBinding } from './earthSurfaceMaterial.ts'
 import { bodyInfo } from './ephemeris.ts'
 import { terrainChildren, terrainGeometry } from './terrain.ts'
 import { tileBoundingSphere } from './GlobeTileLayer.ts'
-import { configureTerrainDepth, type SurfaceState } from './surfaceMaterial.ts'
+import { configureTerrainDepth, MAX_SURFACE_CLIPS, type SurfaceState } from './surfaceMaterial.ts'
 import { configureMoonSurfaceMaterial, configureMoonTerrainDepth } from './moonSurfaceMaterial.ts'
-import { geoDirection, tileKey, type RegionalSource, type TerrainPatch } from './terrainPilot.ts'
+import { earthViewRootsStable, geoDirection, tileKey, type EarthRootOrigin, type RegionalSource, type TerrainPatch } from './terrainPilot.ts'
 import type { TileAddress } from './surfaceTiles.ts'
 
 type Node = { address: TileAddress; source: RegionalSource; sphere: THREE.Sphere; box?: THREE.Box3; origin: THREE.Vector3; mesh?: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
@@ -43,7 +43,9 @@ export class RegionalTerrainLayer {
   private edgeSignature = ''
   private fallbackSurface?: TerrainSurfaceSampler
   private fallbackSignature = () => 'sphere'
-  private refined = new Set<string>()
+  private refined = new Map<string, number>()
+  private earthActive = false
+  private earthRootOrigin?: EarthRootOrigin
   private pendingBuild: Node[] = []
   private groundNode?: Node
   readonly budget = 48 * 1024 * 1024
@@ -145,6 +147,8 @@ export class RegionalTerrainLayer {
   private deactivate() {
     this.edgeSignature = ''
     this.refined.clear()
+    this.earthActive = false
+    this.earthRootOrigin = undefined
     this.pendingBuild = []
     this.groundNode = undefined
     this.wanted.clear()
@@ -226,14 +230,32 @@ export class RegionalTerrainLayer {
     this.body.updateWorldMatrix(true, true)
     camera.updateMatrixWorld()
     const local = this.body.worldToLocal(camera.position.clone()).divideScalar(this.radius)
-    if (local.length() > (this.bodyId === 'earth' ? 1.05 : 3)) { this.deactivate(); return }
+    const dist = local.length()
+    if (this.bodyId === 'earth') {
+      // Hysteresis band (~350 km enter, ~445 km exit) prevents orbital/regional toggling.
+      if (this.earthActive) {
+        if (dist > 1.07) { this.deactivate(); return }
+      } else {
+        if (dist > 1.055) { this.deactivate(); return }
+        this.earthActive = true
+      }
+    } else if (dist > 3) {
+      this.deactivate(); return
+    }
     const frustum = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4()
       .multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(this.group.matrixWorld))
     const cameraLon = THREE.MathUtils.radToDeg(Math.atan2(-local.z, local.x))
-    const cameraLat = THREE.MathUtils.radToDeg(Math.asin(local.y / local.length()))
+    const cameraLat = THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(local.y / dist, -1, 1)))
     const focal = viewportHeight / (2 * Math.tan(camera.fov * Math.PI / 360))
-    const score = (node: Node) => {
-      if (!(node.box ? frustum.intersectsBox(node.box) : frustum.intersectsSphere(node.sphere)) || local.dot(node.sphere.center) + local.length() * node.sphere.radius < .98) return 0
+    const scoreCache = new Map<string, number>()
+    const distanceScoreCache = new Map<string, number>()
+    const distanceScore = (node: Node) => {
+      const k = this.key(node.source, node.address)
+      const cached = distanceScoreCache.get(k)
+      if (cached !== undefined) return cached
+      if (local.dot(node.sphere.center) + dist * node.sphere.radius < .96) {
+        distanceScoreCache.set(k, 0); return 0
+      }
       const bounds = node.source.bounds(node.address)
       const wrappedLon = cameraLon + 360 * Math.round(((bounds.west + bounds.east) / 2 - cameraLon) / 360)
       const closest = geoDirection(THREE.MathUtils.clamp(cameraLat, bounds.south, bounds.north), THREE.MathUtils.clamp(wrappedLon, bounds.west, bounds.east))
@@ -242,36 +264,75 @@ export class RegionalTerrainLayer {
       const distance = Math.max(100 / this.radiusMeters, local.distanceTo(closest))
       const spacing = bounds.span * Math.PI / 180 * this.radiusMeters / (this.gridSize(node) - 1)
       const error = node.source.info?.(node.address)?.error ?? spacing * .5
-      return focal * error * this.exaggeration / this.radiusMeters / distance
+      const val = focal * error * this.exaggeration / this.radiusMeters / distance
+      distanceScoreCache.set(k, val)
+      return val
+    }
+    const score = (node: Node) => {
+      const k = this.key(node.source, node.address)
+      const cached = scoreCache.get(k)
+      if (cached !== undefined) return cached
+      if (!(node.box ? frustum.intersectsBox(node.box) : frustum.intersectsSphere(node.sphere)) || local.dot(node.sphere.center) + dist * node.sphere.radius < .98) {
+        scoreCache.set(k, 0); return 0
+      }
+      const val = distanceScore(node)
+      scoreCache.set(k, val)
+      return val
     }
     const viewDirection = camera.getWorldDirection(new THREE.Vector3()).applyQuaternion(this.body.getWorldQuaternion(new THREE.Quaternion()).invert())
     const nadir = local.clone().normalize()
     const rawViewed = new THREE.Ray(local, viewDirection).intersectSphere(new THREE.Sphere(new THREE.Vector3(), 1), new THREE.Vector3()) ?? nadir
-    // When close to the surface, clamp the root-selection anchor within ~25 km of
-    // the camera's nadir so tilting toward the horizon never shifts zoom-8 roots
-    // off the ground directly around the user.
+    // Smoothly clamp the root-selection anchor near camera nadir as a function of
+    // altitude so tilting toward the horizon never swings zoom-8 roots off local ground.
     const viewed = rawViewed.clone().normalize()
-    if (local.length() < 1.01) {
-      const maxArc = 25_000 / this.radiusMeters
+    if (this.bodyId === 'earth' || dist < 1.01) {
+      const altMeters = Math.max(0, (dist - 1) * this.radiusMeters)
+      const maxArcMeters = THREE.MathUtils.clamp(25_000 + Math.max(0, altMeters - 30_000) * 0.45, 25_000, 110_000)
+      const maxArc = maxArcMeters / this.radiusMeters
       const angle = nadir.angleTo(viewed)
       if (angle > maxArc) viewed.copy(nadir).lerp(viewed, maxArc / angle).normalize()
     }
-    const viewLon = THREE.MathUtils.radToDeg(Math.atan2(-viewed.z, viewed.x)), viewLat = THREE.MathUtils.radToDeg(Math.asin(viewed.y / viewed.length()))
-    const roots = this.sources.flatMap(source => (source.roots?.(viewLon, viewLat) ?? [source.root]).map(address => this.node(source, address))).filter(node => score(node) > 0)
+    const viewLon = THREE.MathUtils.radToDeg(Math.atan2(-viewed.z, viewed.x)), viewLat = THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(viewed.y / viewed.length(), -1, 1)))
+    const roots = this.sources.flatMap(source => {
+      let addresses: TileAddress[]
+      if (source.roots && this.bodyId === 'earth') {
+        const stable = earthViewRootsStable(viewLon, viewLat, this.earthRootOrigin)
+        this.earthRootOrigin = stable.origin
+        addresses = stable.roots
+      } else {
+        addresses = source.roots?.(viewLon, viewLat) ?? [source.root]
+      }
+      return addresses.map(address => this.node(source, address))
+    }).filter(node => score(node) > 0)
     const leaves = roots.map(node => ({ node, score: score(node) }))
     this.wanted.clear()
     const want = (node: Node) => { this.wanted.add(this.key(node.source, node.address)); node.used = now }
     roots.forEach(want)
-    const refining = new Set<string>()
-    while (leaves.length + 3 <= 32) {
+    const nextRefined = new Map<string, number>()
+    // Retain previously refined nodes that briefly exited the frustum during small
+    // camera tilts/rotations so panning back immediately restores loaded LOD levels.
+    for (const [key, lastSeen] of this.refined) {
+      if (now - lastSeen > 4000) continue
+      const node = this.nodes.get(key)
+      if (node && distanceScore(node) > 1.05) nextRefined.set(key, lastSeen)
+    }
+    while (leaves.length + 3 <= MAX_SURFACE_CLIPS) {
       // Favor already-refined close tiles so horizon tiles entering the frustum
       // during a tilt or orbit cannot steal the leaf/triangle budget and cause LOD popping.
-      leaves.sort((a, b) => (b.score * (this.refined.has(this.key(b.node.source, b.node.address)) ? 1.8 : 1))
-        - (a.score * (this.refined.has(this.key(a.node.source, a.node.address)) ? 1.8 : 1)))
+      leaves.sort((a, b) => {
+        const ka = this.key(a.node.source, a.node.address)
+        const kb = this.key(b.node.source, b.node.address)
+        const pa = a.score * (this.refined.has(ka) ? 2.4 : 1)
+        const pb = b.score * (this.refined.has(kb) ? 2.4 : 1)
+        return pb - pa
+      })
       const triangles = leaves.reduce((sum, item) => sum + meshTriangles(this.gridSize(item.node)), 0)
-      const next = leaves.find(item => item.score > (this.refined.has(this.key(item.node.source, item.node.address)) ? 1.15 : 2.5)
-        && item.node.address.z < item.node.source.maxZoom
-        && triangles - meshTriangles(this.gridSize(item.node)) + 4 * meshTriangles(item.node.source.sampleSize === 129 ? earthMeshSize(item.node.address.z + 1) : 65) <= REGIONAL_TRIANGLE_BUDGET)
+      const next = leaves.find(item => {
+        const key = this.key(item.node.source, item.node.address)
+        return item.score > (this.refined.has(key) ? 1.05 : 2.5)
+          && item.node.address.z < item.node.source.maxZoom
+          && triangles - meshTriangles(this.gridSize(item.node)) + 4 * meshTriangles(item.node.source.sampleSize === 129 ? earthMeshSize(item.node.address.z + 1) : 65) <= REGIONAL_TRIANGLE_BUDGET
+      })
       if (!next) break
       const parent = next.node
       const addresses = terrainChildren(parent.address)
@@ -279,12 +340,12 @@ export class RegionalTerrainLayer {
       // Request only one generation beyond loaded parents. This bounds cold
       // downloads and protects memory from an entire visible ancestor chain.
       if (!parent.mesh) { next.score = 0; continue }
-      refining.add(this.key(parent.source, parent.address))
+      nextRefined.set(this.key(parent.source, parent.address), now)
       const children = addresses.map(a => this.node(parent.source, a))
       leaves.splice(leaves.indexOf(next), 1, ...children.map(node => ({ node, score: score(node) })).filter(item => item.score > 0))
       children.forEach(want)
     }
-    this.refined = refining
+    this.refined = nextRefined
     for (const node of this.nodes.values()) {
       if (node.mesh) node.mesh.visible = false
       if (!this.wanted.has(this.key(node.source, node.address))) node.request?.abort()
@@ -467,20 +528,66 @@ export class RegionalTerrainLayer {
     const center = this.body.getWorldPosition(new THREE.Vector3())
     const direction = position.clone().sub(center).normalize()
     const local = direction.clone().applyQuaternion(this.body.getWorldQuaternion(new THREE.Quaternion()).invert())
-    const lon = THREE.MathUtils.radToDeg(Math.atan2(-local.z, local.x)), lat = THREE.MathUtils.radToDeg(Math.asin(local.y))
-    const candidates = [...this.nodes.values()].filter(n => {
-      if (!n.mesh) return false
+    const lon = THREE.MathUtils.radToDeg(Math.atan2(-local.z, local.x)), lat = THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(local.y, -1, 1)))
+    let best: Node | undefined
+    let bestVisible = -1
+    let bestZoom = -1
+    for (const n of this.nodes.values()) {
+      if (!n.mesh) continue
       const b = n.source.bounds(n.address)
-      return lon >= b.west - 1e-9 && lon <= b.east + 1e-9 && lat >= b.south - 1e-9 && lat <= b.north + 1e-9
-    // Prefer drawn, stitched geometry; retain cached off-screen ground for tilt.
-    }).sort((a, b) => Number(!!b.mesh?.visible) - Number(!!a.mesh?.visible) || b.address.z - a.address.z)
-    if (!candidates.length) return
-    this.groundNode = candidates[0]
-    this.ensureGeometry(candidates[0])
-    if (!candidates[0].edge) return
-    this.group.updateWorldMatrix(true, true)
-    const picker = new THREE.Raycaster(center.clone().addScaledVector(direction, this.radius * 2), direction.negate())
-    const hitDist = firstTerrainSurfaceHit(picker, [candidates[0].mesh!])?.point.distanceTo(center)
+      if (lon < b.west - 1e-9 || lon > b.east + 1e-9 || lat < b.south - 1e-9 || lat > b.north + 1e-9) continue
+      const vis = n.mesh.visible ? 1 : 0
+      if (vis > bestVisible || (vis === bestVisible && n.address.z > bestZoom)) {
+        best = n; bestVisible = vis; bestZoom = n.address.z
+      }
+    }
+    if (!best) return
+    this.groundNode = best
+    this.ensureGeometry(best)
+    if (!best.edge || !best.mesh) return
+
+    // Fast O(1) exact radial ray intersection against the single grid cell's two triangles
+    // (avoids 32,768 ray-triangle tests per frame on 129x129 Earth patches while honoring stitched edges).
+    const b = best.source.bounds(best.address)
+    const size = this.gridSize(best)
+    const posAttr = best.mesh.geometry.getAttribute('position')
+    let hitDist: number | undefined
+    if (posAttr && posAttr.count >= size * size) {
+      const u = THREE.MathUtils.clamp((lon - b.west) / (b.east - b.west), 0, 1) * (size - 1)
+      const v = THREE.MathUtils.clamp((b.north - lat) / (b.north - b.south), 0, 1) * (size - 1)
+      const c0 = Math.min(size - 2, Math.max(0, Math.floor(u)))
+      const r0 = Math.min(size - 2, Math.max(0, Math.floor(v)))
+      const ray = new THREE.Ray(local.clone().multiplyScalar(2).sub(best.origin), local.clone().negate())
+      const va = new THREE.Vector3(), vb = new THREE.Vector3(), vc = new THREE.Vector3(), vd = new THREE.Vector3(), hit = new THREE.Vector3()
+      const testCell = (r: number, c: number): number | undefined => {
+        const a = r * size + c
+        va.fromBufferAttribute(posAttr, a)
+        vb.fromBufferAttribute(posAttr, a + size)
+        vc.fromBufferAttribute(posAttr, a + 1)
+        if (ray.intersectTriangle(va, vb, vc, false, hit)) return hit.add(best!.origin).length() * this.radius
+        vd.fromBufferAttribute(posAttr, a + size + 1)
+        if (ray.intersectTriangle(vc, vb, vd, false, hit)) return hit.add(best!.origin).length() * this.radius
+        return undefined
+      }
+      hitDist = testCell(r0, c0)
+      if (hitDist === undefined) {
+        // Check immediate neighboring cells if spherical curvature shifted the cell boundary.
+        for (let dr = -1; dr <= 1 && hitDist === undefined; dr++) {
+          const r = r0 + dr
+          if (r < 0 || r > size - 2) continue
+          for (let dc = -1; dc <= 1 && hitDist === undefined; dc++) {
+            const c = c0 + dc
+            if ((dr === 0 && dc === 0) || c < 0 || c > size - 2) continue
+            hitDist = testCell(r, c)
+          }
+        }
+      }
+    }
+    if (hitDist === undefined) {
+      this.group.updateWorldMatrix(true, true)
+      const picker = new THREE.Raycaster(center.clone().addScaledVector(direction, this.radius * 2), direction.negate())
+      hitDist = firstTerrainSurfaceHit(picker, [best.mesh])?.point.distanceTo(center)
+    }
     if (hitDist === undefined) return
     const roofMeters = this.earthSurface?.sampleRoofHeight(lat, lon) ?? 0
     return hitDist + (roofMeters * this.exaggeration) / 149_597_870_700

@@ -64,14 +64,14 @@ export type EarthFeatureBuildInput = {
 }
 
 const ROAD_HALF_WIDTH: Record<string, { width: number; kind: number; lift: number }> = {
-  motorway: { width: 7.5, kind: 0, lift: 0.65 },
-  trunk: { width: 6.0, kind: 0, lift: 0.60 },
-  primary: { width: 5.2, kind: 1, lift: 0.55 },
-  secondary: { width: 4.4, kind: 1, lift: 0.50 },
-  tertiary: { width: 3.6, kind: 2, lift: 0.45 },
-  minor: { width: 2.9, kind: 2, lift: 0.40 },
-  service: { width: 2.2, kind: 2, lift: 0.35 },
-  rail: { width: 2.3, kind: 3, lift: 0.48 },
+  motorway: { width: 7.5, kind: 0, lift: 0.44 },
+  trunk: { width: 6.2, kind: 0, lift: 0.40 },
+  primary: { width: 5.2, kind: 1, lift: 0.36 },
+  secondary: { width: 4.4, kind: 1, lift: 0.32 },
+  tertiary: { width: 3.6, kind: 2, lift: 0.28 },
+  minor: { width: 2.9, kind: 2, lift: 0.24 },
+  service: { width: 2.2, kind: 2, lift: 0.20 },
+  rail: { width: 2.3, kind: 3, lift: 0.34 },
 }
 
 /** Deterministic 32-bit hash in [0, 1). */
@@ -79,6 +79,15 @@ export function hash2d(x: number, y: number, seed = 0): number {
   let h = (Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263) + Math.imul(seed | 0, 1442695041)) | 0
   h = Math.imul(h ^ (h >>> 13), 1274126177)
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296
+}
+
+/** Zoom-invariant hash anchored to global zoom-14 Mercator coordinates so
+ * buildings keep identical height, palette, and windows across z13/z14/z15. */
+export function zoomInvariantSeed(address: TileAddress, fx: number, fy: number, salt = 137): number {
+  const zScale = 2 ** (14 - address.z)
+  const gx = Math.round((address.x + fx) * zScale * 256)
+  const gy = Math.round((address.y + fy) * zScale * 256)
+  return hash2d(gx, gy, salt)
 }
 
 /** Approximate alpine treeline elevation (meters) as a function of latitude. */
@@ -113,7 +122,9 @@ function mercatorFracToLonLat(address: TileAddress, fx: number, fy: number): [nu
   return [lon, lat]
 }
 
-/** Bilinear sample of the tile's height grid (north-to-south rows, west-to-east cols). */
+/** Exact piecewise-linear height matching terrainGeometry's triangle split
+ * (diagonal from top-right to bottom-left: fu + fv <= 1). Keeps roads and
+ * buildings flush with rendered terrain triangles on steep slopes. */
 function sampleHeight(bounds: TileBounds, heights: Float32Array, size: number, lon: number, lat: number): number {
   const u = Math.max(0, Math.min(1, (lon - bounds.west) / (bounds.east - bounds.west))) * (size - 1)
   const v = Math.max(0, Math.min(1, (bounds.north - lat) / (bounds.north - bounds.south))) * (size - 1)
@@ -121,8 +132,46 @@ function sampleHeight(bounds: TileBounds, heights: Float32Array, size: number, l
   const fu = u - c, fv = v - r
   const h00 = heights[r * size + c], h10 = heights[r * size + c + 1]
   const h01 = heights[(r + 1) * size + c], h11 = heights[(r + 1) * size + c + 1]
-  const h = (h00 * (1 - fu) + h10 * fu) * (1 - fv) + (h01 * (1 - fu) + h11 * fu) * fv
+  const h = fu + fv <= 1
+    ? h00 + fu * (h10 - h00) + fv * (h01 - h00)
+    : h11 + (1 - fu) * (h01 - h11) + (1 - fv) * (h10 - h11)
   return Number.isFinite(h) ? h : 0
+}
+
+/** Terrain surface normal in unit-sphere body space, combining radial up with
+ * local terrain east/north slope so sloped roads match hillside lighting. */
+function sampleTerrainNormal(
+  bounds: TileBounds,
+  heights: Float32Array,
+  size: number,
+  lon: number,
+  lat: number,
+  tileWidthMeters: number,
+  tileHeightMeters: number,
+  exaggeration: number,
+  out: [number, number, number],
+) {
+  const u = Math.max(0, Math.min(1, (lon - bounds.west) / (bounds.east - bounds.west))) * (size - 1)
+  const v = Math.max(0, Math.min(1, (bounds.north - lat) / (bounds.north - bounds.south))) * (size - 1)
+  const c = Math.min(size - 2, Math.floor(u)), r = Math.min(size - 2, Math.floor(v))
+  const fu = u - c, fv = v - r
+  const h00 = heights[r * size + c], h10 = heights[r * size + c + 1]
+  const h01 = heights[(r + 1) * size + c], h11 = heights[(r + 1) * size + c + 1]
+  const cellW = Math.max(1, tileWidthMeters / (size - 1))
+  const cellH = Math.max(1, tileHeightMeters / (size - 1))
+  const dEast = (fu + fv <= 1 ? (h10 - h00) : (h11 - h01)) * exaggeration / cellW
+  // Row increases southward, so north derivative is -(hSouth - hNorth) / cellH.
+  const dNorth = -(fu + fv <= 1 ? (h01 - h00) : (h11 - h10)) * exaggeration / cellH
+  const phi = lon * DEG, theta = lat * DEG
+  const ct = Math.cos(theta), st = Math.sin(theta), cp = Math.cos(phi), sp = Math.sin(phi)
+  const rx = ct * cp, ry = st, rz = -ct * sp
+  const ex = -sp, ey = 0, ez = -cp
+  const nx = -st * cp, ny = ct, nz = st * sp
+  const sx = rx - ex * dEast - nx * dNorth
+  const sy = ry - ey * dEast - ny * dNorth
+  const sz = rz - ez * dEast - nz * dNorth
+  const inv = 1 / (Math.hypot(sx, sy, sz) || 1)
+  out[0] = sx * inv; out[1] = sy * inv; out[2] = sz * inv
 }
 
 /** Fast central-difference slope estimate directly on the height grid (tan(angle)). */
@@ -154,6 +203,44 @@ function toLocalPoint(
   out[1] = r * ny - origin[1]
   out[2] = r * nz - origin[2]
   if (outNormal) { outNormal[0] = nx; outNormal[1] = ny; outNormal[2] = nz }
+}
+
+/** Liang-Barsky clip of a polyline to [0, 1] x [0, 1], preventing road overlap
+ * and z-fighting across neighboring tile MVT buffers. */
+export function clipPolylineToUnitSquare(line: { x: number; y: number }[]): { x: number; y: number }[][] {
+  const out: { x: number; y: number }[][] = []
+  let current: { x: number; y: number }[] | null = null
+  for (let i = 0; i + 1 < line.length; i++) {
+    const a = line[i], b = line[i + 1]
+    const dx = b.x - a.x, dy = b.y - a.y
+    let t0 = 0, t1 = 1
+    const clip = (p: number, q: number): boolean => {
+      if (Math.abs(p) < 1e-12) return q >= 0
+      const r = q / p
+      if (p < 0) {
+        if (r > t1) return false
+        if (r > t0) t0 = r
+      } else {
+        if (r < t0) return false
+        if (r < t1) t1 = r
+      }
+      return true
+    }
+    if (!clip(-dx, a.x) || !clip(dx, 1 - a.x) || !clip(-dy, a.y) || !clip(dy, 1 - a.y)) {
+      current = null
+      continue
+    }
+    const p0 = { x: a.x + dx * t0, y: a.y + dy * t0 }
+    const p1 = { x: a.x + dx * t1, y: a.y + dy * t1 }
+    if (!current || t0 > 1e-6) {
+      current = [p0, p1]
+      out.push(current)
+    } else {
+      current.push(p1)
+    }
+    if (t1 < 1 - 1e-6) current = null
+  }
+  return out
 }
 
 /** Signed 2D area of a polygon ring (positive = CCW in standard Y-up, negative = CW). */
@@ -190,7 +277,7 @@ function pointInTri(px: number, py: number, ax: number, ay: number, bx: number, 
   return u >= -1e-7 && v >= -1e-7 && u + v <= 1 + 1e-7
 }
 
-/** Lightweight ear-clipping triangulator with hole bridging for building roofs.
+/** Lightweight ear-clipping triangulator with hole bridging and convex-quad fast path for building roofs.
  * Returns triangle index triples into the flattened `vertices` array. */
 export function triangulatePolygon(outer: { x: number; y: number }[], holes: { x: number; y: number }[][] = []): {
   vertices: { x: number; y: number }[]
@@ -203,6 +290,20 @@ export function triangulatePolygon(outer: { x: number; y: number }[], holes: { x
     .map(h => (ringSignedArea(h) > 0 ? [...h].reverse() : [...h]))
     // Bridge rightmost holes first
     .sort((a, b) => Math.max(...b.map(p => p.x)) - Math.max(...a.map(p => p.x)))
+
+  if (validHoles.length === 0) {
+    if (poly.length === 3) return { vertices: poly, triangles: [0, 1, 2] }
+    if (poly.length === 4) {
+      const [a, b, c, d] = poly
+      const c0 = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+      const c1 = (c.x - b.x) * (d.y - b.y) - (c.y - b.y) * (d.x - b.x)
+      const c2 = (d.x - c.x) * (a.y - c.y) - (d.y - c.y) * (a.x - c.x)
+      const c3 = (a.x - d.x) * (b.y - d.y) - (a.y - d.y) * (b.x - d.x)
+      if (c0 > 1e-7 && c1 > 1e-7 && c2 > 1e-7 && c3 > 1e-7) {
+        return { vertices: poly, triangles: [0, 1, 2, 0, 2, 3] }
+      }
+    }
+  }
 
   // Bridge each hole into the outer polygon via a mutually visible vertex
   let ring = poly
@@ -392,10 +493,14 @@ export function buildEarthFeatureTile(input: EarthFeatureBuildInput): EarthFeatu
   }
 
   // ── 1. 3D Draped Road & Bridge Ribbons ────────────────────────────────────
+  // Road kind codes: 0=motorway/trunk, 1=primary/secondary, 2=tertiary/minor/service,
+  // 3=rail, 4=road bridge, 5=rail bridge, 6=bridge side concrete girder/parapet.
   const rPos: number[] = [], rNorm: number[] = [], rUv: number[] = [], rKind: number[] = [], rIdx: number[] = []
   let roadCount = 0
   const pt: [number, number, number] = [0, 0, 0]
   const nrm: [number, number, number] = [0, 0, 0]
+  const invTileW = 1 / Math.max(1, tileWidthMeters)
+  const invTileH = 1 / Math.max(1, tileHeightMeters)
   for (const { tile, toTarget } of decoded) {
     const transport = tile.layers.transportation
     for (let i = 0; i < (transport?.length ?? 0); i++) {
@@ -405,72 +510,144 @@ export function buildEarthFeatureTile(input: EarthFeatureBuildInput): EarthFeatu
       if (!spec) continue
       const isBridge = f.properties.brunnel === 'bridge'
       const halfWidth = spec.width * (f.properties.ramp === 1 ? 0.65 : 1)
-      const lines = f.loadGeometry().map(l => l.map(p => toTarget(p, f.extent)))
+      const rawLines = f.loadGeometry().map(l => l.map(p => toTarget(p, f.extent)))
       if (vegGrid) {
-        const roadHalfPx = Math.max(1.0, ((halfWidth + 2.5) / Math.max(1, tileWidthMeters)) * vegSize)
-        paintGridPolyline(lines, roadHalfPx, vegGrid, vegSize, 3)
+        const roadHalfPx = Math.max(1.0, ((halfWidth + 2.5) * invTileW) * vegSize)
+        paintGridPolyline(rawLines, roadHalfPx, vegGrid, vegSize, 3)
       }
-      for (const line of lines) {
-        if (line.length < 2) continue
-        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
-        for (const p of line) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y) }
-        if (maxX < -0.02 || minX > 1.02 || maxY < -0.02 || minY > 1.02) continue
-
-        const sub: { x: number; y: number; dist: number }[] = [{ x: line[0].x, y: line[0].y, dist: 0 }]
-        let totalDist = 0
-        for (let j = 0; j + 1 < line.length; j++) {
-          const a = line[j], b = line[j + 1]
-          const segMeters = Math.hypot((b.x - a.x) * tileWidthMeters, (b.y - a.y) * tileHeightMeters)
-          if (segMeters < 0.2) continue
-          const steps = Math.max(1, Math.min(24, Math.ceil(segMeters / 16)))
-          for (let s = 1; s <= steps; s++) {
-            const t = s / steps
-            totalDist += segMeters / steps
-            sub.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, dist: totalDist })
+      for (const rawLine of rawLines) {
+        if (rawLine.length < 2) continue
+        const clippedLines = clipPolylineToUnitSquare(rawLine)
+        for (const line of clippedLines) {
+          if (line.length < 2) continue
+          const sub: { x: number; y: number; dist: number }[] = [{ x: line[0].x, y: line[0].y, dist: 0 }]
+          let totalDist = 0
+          for (let j = 0; j + 1 < line.length; j++) {
+            const a = line[j], b = line[j + 1]
+            const segMeters = Math.hypot((b.x - a.x) * tileWidthMeters, (b.y - a.y) * tileHeightMeters)
+            if (segMeters < 0.25) continue
+            const steps = Math.max(1, Math.min(24, Math.ceil(segMeters / 16)))
+            for (let s = 1; s <= steps; s++) {
+              const t = s / steps
+              totalDist += segMeters / steps
+              sub.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, dist: totalDist })
+            }
           }
-        }
-        if (sub.length < 2) continue
+          if (sub.length < 2) continue
 
-        const [lonStart, latStart] = mercatorFracToLonLat(targetAddress, sub[0].x, sub[0].y)
-        const [lonEnd, latEnd] = mercatorFracToLonLat(targetAddress, sub[sub.length - 1].x, sub[sub.length - 1].y)
-        const hStart = sampleHeight(bounds, heights, heightSize, lonStart, latStart)
-        const hEnd = sampleHeight(bounds, heights, heightSize, lonEnd, latEnd)
+          const [lonStart, latStart] = mercatorFracToLonLat(targetAddress, sub[0].x, sub[0].y)
+          const [lonEnd, latEnd] = mercatorFracToLonLat(targetAddress, sub[sub.length - 1].x, sub[sub.length - 1].y)
+          const hStart = sampleHeight(bounds, heights, heightSize, lonStart, latStart)
+          const hEnd = sampleHeight(bounds, heights, heightSize, lonEnd, latEnd)
 
-        const baseVertex = rPos.length / 3
-        const kindCode = isBridge ? 4 : spec.kind
-        for (let k = 0; k < sub.length; k++) {
-          const curr = sub[k]
-          const prev = sub[Math.max(0, k - 1)]
-          const next = sub[Math.min(sub.length - 1, k + 1)]
-          let tx = (next.x - prev.x) * tileWidthMeters
-          let ty = (next.y - prev.y) * tileHeightMeters
-          const tLen = Math.hypot(tx, ty)
-          if (tLen < 1e-5) { tx = 1; ty = 0 } else { tx /= tLen; ty /= tLen }
-          const px = -ty * halfWidth / Math.max(1, tileWidthMeters)
-          const py = tx * halfWidth / Math.max(1, tileHeightMeters)
-          const frac = totalDist > 0 ? curr.dist / totalDist : 0
-          const [lonC, latC] = mercatorFracToLonLat(targetAddress, curr.x, curr.y)
-          const groundH = sampleHeight(bounds, heights, heightSize, lonC, latC)
-          const centerH = isBridge
-            ? Math.max(groundH + 2.2, hStart + (hEnd - hStart) * frac + 1.5)
-            : groundH + spec.lift
+          const baseVertex = rPos.length / 3
+          const kindCode = isBridge ? (spec.kind === 3 ? 5 : 4) : spec.kind
+          const leftTop: [number, number, number][] | null = isBridge ? [] : null
+          const rightTop: [number, number, number][] | null = isBridge ? [] : null
+          const leftBot: [number, number, number][] | null = isBridge ? [] : null
+          const rightBot: [number, number, number][] | null = isBridge ? [] : null
+          const sideNorms: [number, number, number][] | null = isBridge ? [] : null
 
-          for (const side of [-1, 1]) {
-            const sx = curr.x + px * side, sy = curr.y + py * side
-            const [lonS, latS] = mercatorFracToLonLat(targetAddress, sx, sy)
-            const hS = isBridge ? centerH : Math.max(centerH, sampleHeight(bounds, heights, heightSize, lonS, latS) + spec.lift)
-            toLocalPoint(lonS, latS, hS, exaggeration, origin, pt, nrm)
-            rPos.push(pt[0], pt[1], pt[2])
-            rNorm.push(nrm[0], nrm[1], nrm[2])
-            rUv.push(side < 0 ? 0 : 1, curr.dist)
-            rKind.push(kindCode)
+          for (let k = 0; k < sub.length; k++) {
+            const curr = sub[k]
+            // Clamped miter join preserves crisp road width around 90-degree corners
+            // and mountain switchbacks without pinching or spikes.
+            let px: number, py: number
+            if (k === 0 || k === sub.length - 1) {
+              const a = sub[Math.max(0, k - 1)], b = sub[Math.min(sub.length - 1, k + 1)]
+              let tx = (b.x - a.x) * tileWidthMeters, ty = (b.y - a.y) * tileHeightMeters
+              const tLen = Math.hypot(tx, ty)
+              if (tLen < 1e-5) { tx = 1; ty = 0 } else { tx /= tLen; ty /= tLen }
+              px = -ty * halfWidth * invTileW
+              py = tx * halfWidth * invTileH
+            } else {
+              const prev = sub[k - 1], next = sub[k + 1]
+              let t1x = (curr.x - prev.x) * tileWidthMeters, t1y = (curr.y - prev.y) * tileHeightMeters
+              let t2x = (next.x - curr.x) * tileWidthMeters, t2y = (next.y - curr.y) * tileHeightMeters
+              const l1 = Math.hypot(t1x, t1y), l2 = Math.hypot(t2x, t2y)
+              if (l1 > 1e-5) { t1x /= l1; t1y /= l1 } else { t1x = 1; t1y = 0 }
+              if (l2 > 1e-5) { t2x /= l2; t2y /= l2 } else { t2x = t1x; t2y = t1y }
+              const n1x = -t1y, n1y = t1x
+              const n2x = -t2y, n2y = t2x
+              let mx = n1x + n2x, my = n1y + n2y
+              const mLen = Math.hypot(mx, my)
+              if (mLen < 1e-4) {
+                px = n1x * halfWidth * invTileW
+                py = n1y * halfWidth * invTileH
+              } else {
+                mx /= mLen; my /= mLen
+                const miterCos = Math.max(0.62, mx * n1x + my * n1y)
+                const scale = Math.min(1.55, 1 / miterCos) * halfWidth
+                px = mx * scale * invTileW
+                py = my * scale * invTileH
+              }
+            }
+
+            const frac = totalDist > 0 ? curr.dist / totalDist : 0
+            const [lonC, latC] = mercatorFracToLonLat(targetAddress, curr.x, curr.y)
+            const groundH = sampleHeight(bounds, heights, heightSize, lonC, latC)
+            // Gentle arch clearance over water/valleys with smooth abutment ramps.
+            const archLift = isBridge ? Math.sin(frac * Math.PI) * 0.9 + 1.6 : 0
+            const centerH = isBridge
+              ? Math.max(groundH + 2.6, hStart + (hEnd - hStart) * frac + archLift)
+              : groundH + spec.lift
+
+            if (!isBridge) {
+              sampleTerrainNormal(bounds, heights, heightSize, lonC, latC, tileWidthMeters, tileHeightMeters, exaggeration, nrm)
+            }
+
+            for (const side of [-1, 1]) {
+              const sx = curr.x + px * side, sy = curr.y + py * side
+              const [lonS, latS] = mercatorFracToLonLat(targetAddress, sx, sy)
+              const hS = isBridge ? centerH : Math.max(centerH, sampleHeight(bounds, heights, heightSize, lonS, latS) + spec.lift)
+              toLocalPoint(lonS, latS, hS, exaggeration, origin, pt, isBridge ? nrm : undefined)
+              rPos.push(pt[0], pt[1], pt[2])
+              rNorm.push(nrm[0], nrm[1], nrm[2])
+              rUv.push(side < 0 ? 0 : 1, curr.dist)
+              rKind.push(kindCode)
+              if (isBridge) {
+                const topPt: [number, number, number] = [pt[0], pt[1], pt[2]]
+                const botPt: [number, number, number] = [0, 0, 0]
+                toLocalPoint(lonS, latS, hS - 1.35, exaggeration, origin, botPt)
+                if (side < 0) { leftTop!.push(topPt); leftBot!.push(botPt) }
+                else { rightTop!.push(topPt); rightBot!.push(botPt) }
+              }
+            }
+            if (isBridge && sideNorms) {
+              const lPt = leftTop![k], rPt = rightTop![k]
+              const dx = rPt[0] - lPt[0], dy = rPt[1] - lPt[1], dz = rPt[2] - lPt[2]
+              const inv = 1 / (Math.hypot(dx, dy, dz) || 1)
+              sideNorms.push([dx * inv, dy * inv, dz * inv])
+            }
           }
+          for (let k = 0; k + 1 < sub.length; k++) {
+            const a = baseVertex + k * 2
+            rIdx.push(a, a + 1, a + 2, a + 2, a + 1, a + 3)
+          }
+          // Add solid concrete side girders/parapets to 3D bridges.
+          if (isBridge && leftTop && rightTop && leftBot && rightBot && sideNorms) {
+            for (const isRight of [false, true]) {
+              const topArr = isRight ? rightTop : leftTop
+              const botArr = isRight ? rightBot : leftBot
+              const sign = isRight ? 1 : -1
+              const girderBase = rPos.length / 3
+              for (let k = 0; k < sub.length; k++) {
+                const sn = sideNorms[k]
+                const nx = sn[0] * sign, ny = sn[1] * sign, nz = sn[2] * sign
+                rPos.push(topArr[k][0], topArr[k][1], topArr[k][2], botArr[k][0], botArr[k][1], botArr[k][2])
+                rNorm.push(nx, ny, nz, nx, ny, nz)
+                rUv.push(0.5, sub[k].dist, 0.0, sub[k].dist)
+                rKind.push(6, 6)
+              }
+              for (let k = 0; k + 1 < sub.length; k++) {
+                const a = girderBase + k * 2
+                if (isRight) rIdx.push(a, a + 1, a + 2, a + 2, a + 1, a + 3)
+                else rIdx.push(a, a + 2, a + 1, a + 2, a + 3, a + 1)
+              }
+            }
+          }
+          roadCount++
         }
-        for (let k = 0; k + 1 < sub.length; k++) {
-          const a = baseVertex + k * 2
-          rIdx.push(a, a + 1, a + 2, a + 2, a + 1, a + 3)
-        }
-        roadCount++
       }
     }
   }
@@ -496,7 +673,8 @@ export function buildEarthFeatureTile(input: EarthFeatureBuildInput): EarthFeatu
         cx /= poly.outer.length; cy /= poly.outer.length
         if (cx < 0 || cx >= 1 || cy < 0 || cy >= 1) continue
 
-        const seed = hash2d(Math.round(cx * 8192) + targetAddress.x * 8192, Math.round(cy * 8192) + targetAddress.y * 8192, targetAddress.z)
+        // Zoom-invariant seed guarantees buildings keep exact height, palette, and windows across z13/z14/z15.
+        const seed = zoomInvariantSeed(targetAddress, cx, cy, 137)
         const rawHeight = Number(f.properties.render_height)
         const rawMinHeight = Number(f.properties.render_min_height)
         const hasMeasured = Number.isFinite(rawHeight) && rawHeight > 0.5
@@ -504,30 +682,39 @@ export function buildEarthFeatureTile(input: EarthFeatureBuildInput): EarthFeatu
         const minHeightMeters = Number.isFinite(rawMinHeight) && rawMinHeight > 0 && rawMinHeight < heightMeters - 1 ? rawMinHeight : 0
         if (hasMeasured) measuredCount++; else inferredCount++
 
-        let minGround = Infinity, maxGround = -Infinity
+        let minGround = Infinity, maxGround = -Infinity, sumGround = 0
         for (const p of poly.outer) {
           const [lon, lat] = mercatorFracToLonLat(targetAddress, p.x, p.y)
           const h = sampleHeight(bounds, heights, heightSize, lon, lat)
           if (h < minGround) minGround = h
           if (h > maxGround) maxGround = h
+          sumGround += h
         }
-        if (!Number.isFinite(minGround)) { minGround = 0; maxGround = 0 }
-        const baseH = minHeightMeters > 0 ? maxGround + minHeightMeters : minGround - 2.0
-        const topH = maxGround + heightMeters
-        if (heightMeters > maxBuildingHeight) maxBuildingHeight = heightMeters
+        if (!Number.isFinite(minGround)) { minGround = 0; maxGround = 0; sumGround = 0 }
+        const avgGround = sumGround / poly.outer.length
+        const groundRef = minHeightMeters > 0 ? maxGround + minHeightMeters : maxGround
+        const baseH = minHeightMeters > 0 ? groundRef : minGround - 2.5
+        const topH = Math.max(maxGround + 2.8, avgGround + heightMeters)
+        const aboveGroundH = Math.max(2.5, topH - groundRef)
+        if (aboveGroundH > maxBuildingHeight) maxBuildingHeight = aboveGroundH
 
         const gx = Math.min(roofGridSize - 1, Math.max(0, Math.floor(cx * roofGridSize)))
         const gy = Math.min(roofGridSize - 1, Math.max(0, Math.floor(cy * roofGridSize)))
-        if (heightMeters > roofGrid[gy * roofGridSize + gx]) roofGrid[gy * roofGridSize + gx] = heightMeters
+        if (aboveGroundH > roofGrid[gy * roofGridSize + gx]) roofGrid[gy * roofGridSize + gx] = aboveGroundH
 
         const isTall = heightMeters > 32
-        const glassFactor = isTall ? 0.65 + seed * 0.3 : heightMeters > 16 ? 0.35 + seed * 0.25 : 0.18 + seed * 0.2
+        const isMid = !isTall && heightMeters > 14
+        const glassFactor = isTall ? 0.68 + seed * 0.28 : isMid ? 0.36 + seed * 0.24 : 0.18 + seed * 0.18
         const wallPalette: [number, number, number][] = isTall
-          ? [[0.24, 0.28, 0.33], [0.30, 0.32, 0.35], [0.22, 0.26, 0.30], [0.36, 0.35, 0.33]]
-          : [[0.42, 0.39, 0.35], [0.46, 0.42, 0.36], [0.38, 0.32, 0.27], [0.35, 0.36, 0.37], [0.48, 0.45, 0.40]]
+          ? [[0.22, 0.27, 0.33], [0.28, 0.31, 0.35], [0.20, 0.24, 0.29], [0.35, 0.34, 0.32], [0.26, 0.30, 0.31]]
+          : isMid
+            ? [[0.44, 0.42, 0.38], [0.39, 0.38, 0.37], [0.47, 0.43, 0.37], [0.36, 0.34, 0.32], [0.42, 0.36, 0.31]]
+            : [[0.46, 0.42, 0.36], [0.49, 0.46, 0.40], [0.39, 0.31, 0.26], [0.37, 0.38, 0.39], [0.44, 0.39, 0.33], [0.48, 0.44, 0.35]]
         const roofPalette: [number, number, number][] = isTall
-          ? [[0.20, 0.21, 0.22], [0.24, 0.25, 0.26]]
-          : [[0.26, 0.22, 0.20], [0.22, 0.23, 0.24], [0.32, 0.21, 0.17], [0.19, 0.20, 0.21]]
+          ? [[0.18, 0.19, 0.21], [0.23, 0.24, 0.25], [0.20, 0.21, 0.20]]
+          : isMid
+            ? [[0.22, 0.22, 0.23], [0.26, 0.24, 0.22], [0.18, 0.19, 0.20], [0.29, 0.22, 0.18]]
+            : [[0.34, 0.20, 0.15], [0.24, 0.23, 0.23], [0.18, 0.19, 0.21], [0.29, 0.22, 0.17], [0.22, 0.25, 0.26]]
         const wCol = wallPalette[Math.floor(seed * wallPalette.length) % wallPalette.length]
         const rCol = roofPalette[Math.floor((seed * 7.3) % roofPalette.length)]
 
@@ -539,9 +726,9 @@ export function buildEarthFeatureTile(input: EarthFeatureBuildInput): EarthFeatu
             toLocalPoint(lon, lat, topH, exaggeration, origin, pt, nrm)
             bPos.push(pt[0], pt[1], pt[2])
             bNorm.push(nrm[0], nrm[1], nrm[2])
-            bUv.push(v.x * tileWidthMeters, v.y * tileHeightMeters)
+            bUv.push((v.x - cx) * tileWidthMeters, (v.y - cy) * tileHeightMeters)
             bCol.push(rCol[0], rCol[1], rCol[2])
-            bStyle.push(0, glassFactor, seed, heightMeters)
+            bStyle.push(0, glassFactor, seed, aboveGroundH)
           }
           for (let t = 0; t < tri.triangles.length; t += 3) {
             bIdx.push(roofBase + tri.triangles[t], roofBase + tri.triangles[t + 2], roofBase + tri.triangles[t + 1])
@@ -553,6 +740,8 @@ export function buildEarthFeatureTile(input: EarthFeatureBuildInput): EarthFeatu
         const allRings = [outerCw, ...holesCcw]
         const p0b: [number, number, number] = [0, 0, 0], p1b: [number, number, number] = [0, 0, 0]
         const p0t: [number, number, number] = [0, 0, 0], p1t: [number, number, number] = [0, 0, 0]
+        const uvBottom = baseH - groundRef
+        const uvTop = topH - groundRef
         for (const ring of allRings) {
           let wallDist = 0
           for (let k = 0; k < ring.length; k++) {
@@ -567,19 +756,17 @@ export function buildEarthFeatureTile(input: EarthFeatureBuildInput): EarthFeatu
             toLocalPoint(lonB, latB, topH, exaggeration, origin, p1t)
             const ux = p1b[0] - p0b[0], uy = p1b[1] - p0b[1], uz = p1b[2] - p0b[2]
             const vx = p0t[0] - p0b[0], vy = p0t[1] - p0b[1], vz = p0t[2] - p0b[2]
-            let fnx = vy * uz - vz * uy, fny = vz * ux - vx * uz, fnz = vx * uy - vy * vx
-            // Fix exact cross product vz*ux - vx*uz, vx*uy - vy*ux
-            fnz = vx * uy - vy * ux
+            let fnx = vy * uz - vz * uy, fny = vz * ux - vx * uz, fnz = vx * uy - vy * ux
             const fl = Math.hypot(fnx, fny, fnz) || 1
             fnx /= fl; fny /= fl; fnz /= fl
             const wb = bPos.length / 3
-            const wallH = topH - baseH
             bPos.push(p0b[0], p0b[1], p0b[2], p1b[0], p1b[1], p1b[2], p1t[0], p1t[1], p1t[2], p0t[0], p0t[1], p0t[2])
             bNorm.push(fnx, fny, fnz, fnx, fny, fnz, fnx, fny, fnz, fnx, fny, fnz)
-            bUv.push(wallDist, 0, wallDist + segLen, 0, wallDist + segLen, wallH, wallDist, wallH)
+            // Anchor v=0 at ground level (buried foundation is negative) so plinth, AO, and parapet align cleanly.
+            bUv.push(wallDist, uvBottom, wallDist + segLen, uvBottom, wallDist + segLen, uvTop, wallDist, uvTop)
             for (let q = 0; q < 4; q++) {
               bCol.push(wCol[0], wCol[1], wCol[2])
-              bStyle.push(1, glassFactor, seed, heightMeters)
+              bStyle.push(1, glassFactor, seed, aboveGroundH)
             }
             bIdx.push(wb, wb + 3, wb + 2, wb, wb + 2, wb + 1)
             wallDist += segLen
@@ -590,26 +777,36 @@ export function buildEarthFeatureTile(input: EarthFeatureBuildInput): EarthFeatu
     }
   }
 
-  // ── 3. Biome-Aware Instanced Vegetation ───────────────────────────────────
+  // ── 3. Zoom-Invariant Biome-Aware Instanced Vegetation ────────────────────
+  // Anchor tree scatter to a fixed global z14 cell grid (36x36 cells per z14 tile)
+  // so trees stay locked to the exact same geographic locations across z13/z14/z15.
   const biomeBuckets: [number[], number[], number[], number[]] = [[], [], [], []]
   let totalTrees = 0
   if (vegGrid && targetAddress.z >= 13) {
-    // Jittered grid scatter: ~28 m nominal spacing (~900 max trees/tile for smooth 60fps)
-    const spacingMeters = 28
-    const cols = Math.max(4, Math.min(40, Math.round(tileWidthMeters / spacingMeters)))
-    const rows = Math.max(4, Math.min(40, Math.round(tileHeightMeters / spacingMeters)))
+    const CELLS_PER_Z14 = 36
+    const zScale = 2 ** (14 - targetAddress.z)
+    const gxMin = Math.floor(targetAddress.x * zScale * CELLS_PER_Z14)
+    const gxMax = Math.ceil((targetAddress.x + 1) * zScale * CELLS_PER_Z14)
+    const gyMin = Math.floor(targetAddress.y * zScale * CELLS_PER_Z14)
+    const gyMax = Math.ceil((targetAddress.y + 1) * zScale * CELLS_PER_Z14)
+    // At z13 (2x2 z14 footprint), keep every 2nd cell per axis so density stays bounded
+    // and every z13 tree is an exact subset of the z14/z15 trees (zero jumping!).
+    const step = targetAddress.z <= 13 ? 2 : 1
     const maxTreesPerTile = 900
-    for (let r = 0; r < rows && totalTrees < maxTreesPerTile; r++) {
-      for (let c = 0; c < cols && totalTrees < maxTreesPerTile; c++) {
-        const jx = hash2d(c + targetAddress.x * 64, r + targetAddress.y * 64, 11)
-        const jy = hash2d(c + targetAddress.x * 64, r + targetAddress.y * 64, 29)
-        const fx = (c + 0.15 + jx * 0.7) / cols
-        const fy = (r + 0.15 + jy * 0.7) / rows
+    const startGy = Math.ceil(gyMin / step) * step
+    const startGx = Math.ceil(gxMin / step) * step
+    for (let gyCell = startGy; gyCell < gyMax && totalTrees < maxTreesPerTile; gyCell += step) {
+      for (let gxCell = startGx; gxCell < gxMax && totalTrees < maxTreesPerTile; gxCell += step) {
+        const jx = hash2d(gxCell, gyCell, 11)
+        const jy = hash2d(gxCell, gyCell, 29)
+        const fx = ((gxCell + 0.15 + jx * 0.7) / (CELLS_PER_Z14 * zScale)) - targetAddress.x
+        const fy = ((gyCell + 0.15 + jy * 0.7) / (CELLS_PER_Z14 * zScale)) - targetAddress.y
+        if (fx < 0 || fx >= 1 || fy < 0 || fy >= 1) continue
         const gx = Math.min(vegSize - 1, Math.max(0, Math.floor(fx * vegSize)))
         const gy = Math.min(vegSize - 1, Math.max(0, Math.floor(fy * vegSize)))
         const cell = vegGrid[gy * vegSize + gx]
         if (cell !== 1 && cell !== 2) continue
-        const rPick = hash2d(c + targetAddress.x * 64, r + targetAddress.y * 64, 47)
+        const rPick = hash2d(gxCell, gyCell, 47)
         if (cell === 2 && rPick > 0.36) continue // Parks / wetlands are sparser than dense forest
         const [lon, lat] = mercatorFracToLonLat(targetAddress, fx, fy)
         const h = sampleHeight(bounds, heights, heightSize, lon, lat)
@@ -617,8 +814,8 @@ export function buildEarthFeatureTile(input: EarthFeatureBuildInput): EarthFeatu
         const uFrac = (lon - bounds.west) / (bounds.east - bounds.west)
         const vFrac = (bounds.north - lat) / (bounds.north - bounds.south)
         if (sampleSlopeFast(heights, heightSize, uFrac, vFrac, tileWidthMeters, tileHeightMeters) > 0.78) continue
-        const rBiome = hash2d(c + targetAddress.x * 64, r + targetAddress.y * 64, 71)
-        const rSize = hash2d(c + targetAddress.x * 64, r + targetAddress.y * 64, 97)
+        const rBiome = hash2d(gxCell, gyCell, 71)
+        const rSize = hash2d(gxCell, gyCell, 97)
         const biome = selectTreeBiome(lat, h, rBiome)
         const heightM = biome === 3 ? 4 + rSize * 4.5 : biome === 2 ? 14 + rSize * 12 : 9 + rSize * 11
         const radiusM = biome === 0 ? heightM * 0.25 : biome === 2 ? heightM * 0.44 : heightM * 0.36

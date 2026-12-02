@@ -9,6 +9,7 @@ export const GLOBAL_SHORE_DISTANCE = 4
 export type EarthMaterialState = {
   global: { value: THREE.Texture }; globalReady: { value: number }; globalHasDistance?: { value: number }; time: { value: number }
   night?: { value: THREE.Texture }; nightReady?: { value: number }; sunDir?: { value: THREE.Vector3 }
+  featuresActive?: { value: number }
 }
 export function earthMaskBinding() { return { map: { value: null as THREE.Texture | null }, surface: { value: null as THREE.Texture | null }, active: { value: 0 }, width: { value: MASK_WIDTH }, transform: { value: new THREE.Vector4() } } }
 export type EarthMaskBinding = ReturnType<typeof earthMaskBinding>
@@ -49,6 +50,7 @@ export function configureEarthSurfaceMaterial(material: THREE.Material, state: S
       earthNightMap: earth.night ?? earth.global,
       earthNightReady: earth.nightReady ?? { value: 0 },
       earthSunDir: earth.sunDir ?? { value: new THREE.Vector3(1, 0, 0) },
+      earthFeaturesActive: earth.featuresActive ?? { value: 1 },
     })
     if (binding) Object.assign(shader.uniforms, { earthMask: binding.map, earthSurface: binding.surface, earthMaskActive: binding.active, earthMaskTransform: binding.transform, earthMaskWidth: binding.width })
     if (binding) configureEarthMaskProjection(shader, binding)
@@ -56,7 +58,7 @@ export function configureEarthSurfaceMaterial(material: THREE.Material, state: S
     shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', `#include <uv_vertex>
       vEarthDistance = distance(position + moonOrigin, moonCamera) * moonMetersPerUnit;`)
     shader.fragmentShader = `uniform sampler2D earthGlobal; uniform float earthGlobalReady; uniform float earthGlobalHasDistance; uniform float earthTime;
-      uniform sampler2D earthNightMap; uniform float earthNightReady; uniform vec3 earthSunDir;
+      uniform sampler2D earthNightMap; uniform float earthNightReady; uniform vec3 earthSunDir; uniform float earthFeaturesActive;
       varying float vEarthDistance;
       ${binding ? 'uniform sampler2D earthMask; uniform sampler2D earthSurface; uniform float earthMaskActive; uniform float earthMaskWidth; varying vec2 vEarthMaskUv;' : ''}
       ${shader.fragmentShader}`
@@ -132,22 +134,34 @@ export function configureEarthSurfaceMaterial(material: THREE.Material, state: S
       diffuseColor.rgb=mix(diffuseColor.rgb,earthSample.rgb*earthBrightness,earthClose*0.82);
       diffuseColor.rgb=mix(diffuseColor.rgb,earthSample.rgb,earthWater*earthWaterMix);
       diffuseColor.rgb*=1.0+earthGeneratedTint*earthClose*0.82*earthMapped*(1.0-earthWater);
-      roughnessFactor=mix(roughnessFactor,earthRoughness,max(earthMapped,earthWater));
-      // Water has a radial surface normal even when unresolved DEM noise remains.
+      float closeWaterRough=mix(0.24,0.14,1.0-smoothstep(4000.0,45000.0,vEarthDistance));
+      float finalEarthRough=mix(earthRoughness,closeWaterRough,earthWater);
+      roughnessFactor=mix(roughnessFactor,finalEarthRough,max(earthMapped,earthWater));
+      // Water has a radial surface normal with dual-octave animated ripples (swell + local wind).
       vec3 earthDir=normalize(vMoonDir);
       vec3 wave=vec3(sin(earthDir.z*210000.0+earthTime*0.55),sin(earthDir.x*190000.0-earthTime*0.4),sin(earthDir.y*220000.0+earthTime*0.35));
+      float earthFineWaveFade=1.0-smoothstep(180.0,4500.0,vEarthDistance);
+      if(earthWater>0.01 && earthFineWaveFade>0.001) {
+        vec3 wp=vPlanetFineCoords*18.0;
+        vec3 fineWave=vec3(
+          sin(wp.z+wp.x*0.6+earthTime*1.65)+0.5*cos(wp.y*1.7-earthTime*1.2),
+          sin(wp.x-wp.y*0.7-earthTime*1.45)+0.5*cos(wp.z*1.9+earthTime*1.35),
+          sin(wp.y+wp.z*0.8+earthTime*1.55)+0.5*cos(wp.x*1.6-earthTime*1.1)
+        );
+        wave=mix(wave,wave*0.55+fineWave*0.45,earthFineWaveFade);
+      }
       wave-=earthDir*dot(wave,earthDir);
       float earthWaveFade=1.0-smoothstep(300.0,18000.0,vEarthDistance);
-      vec3 waterNormal=normalize(normalMatrix*(earthDir+wave*0.025*earthWaveFade));
+      vec3 waterNormal=normalize(normalMatrix*(earthDir+wave*0.022*earthWaveFade));
       normal=normalize(mix(normal,waterNormal,earthWater));
       float surfaceLiquidWeight=earthWater;
       float surfaceLiquidF0=0.02;
       vec3 earthCityLights=vec3(0.0);
       if(earthNightReady>0.5) {
         float earthNightFactor=smoothstep(0.08,-0.14,dot(earthDir,normalize(earthSunDir)));
-        // Fade out orbital night lights as the camera descends into the 3D
-        // road and building range so local streetlamps and lit windows take over.
-        float closeFade=smoothstep(8000.0,22000.0,vEarthDistance);
+        // Hand off smoothly from orbital night lights to 3D city windows/streetlamps
+        // across 16 km -> 5.5 km; retain subtle urban glow if 3D features are toggled off.
+        float closeFade=mix(0.24,smoothstep(5500.0,16000.0,vEarthDistance),earthFeaturesActive);
         if(earthNightFactor>0.001 && closeFade>0.001) {
           vec3 cityTex=textureGrad(earthNightMap,earthGlobalUv,earthGlobalDx,earthGlobalDy).rgb;
           // Peak near low orbit, then ease off from high orbit so the whole night
@@ -162,6 +176,6 @@ export function configureEarthSurfaceMaterial(material: THREE.Material, state: S
     shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
       totalEmissiveRadiance+=earthCityLights;`)
   }
-  material.customProgramCacheKey = () => `${previousKey}/earth-coverage-v8/${binding ? 'patch' : 'global'}`
+  material.customProgramCacheKey = () => `${previousKey}/earth-coverage-v9/${binding ? 'patch' : 'global'}`
   return shade
 }

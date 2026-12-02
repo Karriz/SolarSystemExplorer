@@ -19,7 +19,7 @@ const materials = [
   [.50, .39, .22, 1, .18, .98], [.21, .20, .18, 1, 1, .86],
   [.75, .80, .82, 1, .12, .89], [.20, .19, .17, 1, .12, .92],
   [.06, .12, .07, 1, .12, .97], [.008, .045, .075, 1, 0, .24],
-  [.008, .045, .075, 1, 0, .24], [.075, .078, .082, 1, .06, .78],
+  [.008, .045, .075, 1, 0, .24], [.085, .088, .092, 1, .06, .80],
 ]
 const srgbByte = (v: number) => Math.round(255 * (v <= .0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - .055))
 
@@ -27,14 +27,21 @@ const srgbByte = (v: number) => Math.round(255 * (v <= .0031308 ? v * 12.92 : 1.
  * Coverage preserves subpixel areas; signed distance supplies a crisp edge
  * when magnified. Distant shading uses coverage, never averaged distances. */
 export function shoreDistance(coverage: Float32Array, width: number) {
-  const distance = new Float64Array(width * width).fill(SHORE_DISTANCE ** 2)
-  for (let y = 0; y < width; y++) for (let x = 0; x < width; x++) {
-    const i = y * width + x, c = coverage[i]
-    if (c > 0 && c < 1) distance[i] = (c - .5) ** 2
-    else if ((x && (coverage[i - 1] >= .5) !== (c >= .5)) || (x + 1 < width && (coverage[i + 1] >= .5) !== (c >= .5))
-      || (y && (coverage[i - width] >= .5) !== (c >= .5)) || (y + 1 < width && (coverage[i + width] >= .5) !== (c >= .5))) distance[i] = .25
+  const n = width * width
+  const distance = new Float32Array(n).fill(SHORE_DISTANCE ** 2)
+  for (let y = 0; y < width; y++) {
+    const row = y * width
+    for (let x = 0; x < width; x++) {
+      const i = row + x, c = coverage[i]
+      if (c > 0 && c < 1) distance[i] = (c - .5) ** 2
+      else {
+        const wet = c >= .5
+        if ((x && (coverage[i - 1] >= .5) !== wet) || (x + 1 < width && (coverage[i + 1] >= .5) !== wet)
+          || (y && (coverage[i - width] >= .5) !== wet) || (y + 1 < width && (coverage[i + width] >= .5) !== wet)) distance[i] = .25
+      }
+    }
   }
-  const f = new Float64Array(width), result = new Float64Array(width), v = new Int32Array(width), z = new Float64Array(width + 1)
+  const f = new Float32Array(width), result = new Float32Array(width), v = new Int32Array(width), z = new Float32Array(width + 1)
   const transform = () => {
     let k = 0
     v[0] = 0; z[0] = -Infinity; z[1] = Infinity
@@ -47,12 +54,16 @@ export function shoreDistance(coverage: Float32Array, width: number) {
     for (let q = 0; q < width; q++) { while (z[k + 1] < q) k++; result[q] = (q - v[k]) ** 2 + f[v[k]] }
   }
   for (let y = 0; y < width; y++) {
-    f.set(distance.subarray(y * width, (y + 1) * width)); transform(); distance.set(result, y * width)
+    const row = y * width
+    f.set(distance.subarray(row, row + width)); transform(); distance.set(result, row)
   }
   for (let x = 0; x < width; x++) {
     for (let y = 0; y < width; y++) f[y] = distance[y * width + x]
     transform()
-    for (let y = 0; y < width; y++) distance[y * width + x] = Math.min(SHORE_DISTANCE, Math.sqrt(result[y])) * (coverage[y * width + x] >= .5 ? 1 : -1)
+    for (let y = 0; y < width; y++) {
+      const idx = y * width + x
+      distance[idx] = Math.min(SHORE_DISTANCE, Math.sqrt(result[y])) * (coverage[idx] >= .5 ? 1 : -1)
+    }
   }
   return distance
 }
@@ -105,21 +116,51 @@ export function materialClass(layer: string, properties: Record<string, unknown>
  * never change classification IDs or water ownership. */
 export function rasterizeRings(rings: MaskPoint[][], extent: number, paint: (index: number) => void, size = MASK_SIZE, gutter = MASK_GUTTER) {
   const scale = size / extent, width = size + gutter * 2
-  const edges: number[][] = []
+  let maxEdges = 0
+  for (const ring of rings) maxEdges += ring.length
+  if (maxEdges === 0) return
+  const edges = new Float64Array(maxEdges * 4)
+  let edgeCount = 0
   let minY = width, maxY = 0
-  for (const ring of rings) for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const a = ring[j], b = ring[i]
-    if (a.y === b.y) continue
-    const edge = [a.x * scale + gutter, a.y * scale + gutter, b.x * scale + gutter, b.y * scale + gutter]
-    edges.push(edge); minY = Math.min(minY, edge[1], edge[3]); maxY = Math.max(maxY, edge[1], edge[3])
+  for (const ring of rings) {
+    const len = ring.length
+    for (let i = 0, j = len - 1; i < len; j = i++) {
+      const a = ring[j], b = ring[i]
+      if (a.y === b.y) continue
+      const ax = a.x * scale + gutter, ay = a.y * scale + gutter
+      const bx = b.x * scale + gutter, by = b.y * scale + gutter
+      const o = edgeCount * 4
+      edges[o] = ax; edges[o + 1] = ay; edges[o + 2] = bx; edges[o + 3] = by
+      edgeCount++
+      if (ay < minY) minY = ay; if (by < minY) minY = by
+      if (ay > maxY) maxY = ay; if (by > maxY) maxY = by
+    }
   }
-  for (let y = Math.max(0, Math.ceil(minY - .5)); y < Math.min(width, Math.ceil(maxY - .5)); y++) {
-    const intersections: number[] = [], row = y + .5
-    for (const [ax, ay, bx, by] of edges) if ((ay <= row && by > row) || (by <= row && ay > row)) intersections.push(ax + (row - ay) / (by - ay) * (bx - ax))
-    intersections.sort((a, b) => a - b)
-    for (let i = 0; i + 1 < intersections.length; i += 2) {
+  if (edgeCount === 0) return
+  const yStart = Math.max(0, Math.ceil(minY - .5)), yEnd = Math.min(width, Math.ceil(maxY - .5))
+  if (yStart >= yEnd) return
+  const intersections = new Float64Array(edgeCount)
+  for (let y = yStart; y < yEnd; y++) {
+    const row = y + .5
+    let count = 0
+    for (let e = 0; e < edgeCount; e++) {
+      const o = e * 4
+      const ay = edges[o + 1], by = edges[o + 3]
+      if ((ay <= row && by > row) || (by <= row && ay > row)) {
+        const x = edges[o] + (row - ay) / (by - ay) * (edges[o + 2] - edges[o])
+        // Insertion sort in-place (scanlines typically have 2-6 intersections).
+        let pos = count++
+        while (pos > 0 && intersections[pos - 1] > x) {
+          intersections[pos] = intersections[pos - 1]
+          pos--
+        }
+        intersections[pos] = x
+      }
+    }
+    const rowOffset = y * width
+    for (let i = 0; i + 1 < count; i += 2) {
       const start = Math.max(0, Math.ceil(intersections[i] - .5)), end = Math.min(width, Math.ceil(intersections[i + 1] - .5))
-      for (let x = start; x < end; x++) paint(y * width + x)
+      for (let x = start; x < end; x++) paint(rowOffset + x)
     }
   }
 }
@@ -148,7 +189,7 @@ export function rasterizePolyline(lines: MaskPoint[][], extent: number, halfWidt
 }
 
 const RASTER_ROAD_WIDTH_METERS: Record<string, number> = {
-  motorway: 16, trunk: 13, primary: 11, secondary: 9, tertiary: 7, rail: 6,
+  motorway: 16, trunk: 13, primary: 11, secondary: 9, tertiary: 7, minor: 5.5, rail: 6,
 }
 
 export type EarthVectorTile = { buffer: ArrayBuffer; address: { z: number; x: number; y: number } }
@@ -216,6 +257,7 @@ export function decodeEarthSurface(tiles: EarthVectorTile[], target: { z: number
         const feature = layer.feature(i)
         if (feature.type !== 2 || feature.properties.brunnel === 'tunnel') continue
         const cls = String(feature.properties.class ?? '')
+        if (cls === 'minor' && target.z < 13) continue
         const widthMeters = RASTER_ROAD_WIDTH_METERS[cls]
         if (!widthMeters) continue
         const isBridge = feature.properties.brunnel === 'bridge'

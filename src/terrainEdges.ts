@@ -8,26 +8,36 @@ export type EdgePatch = { key: string; level: number; bounds: TileBounds; origin
 /** Keep only the original perimeter, so changing visible neighbors can restore
  * source geometry without copying/rebuilding the entire mesh every frame. */
 export function captureTerrainEdge(geometry: THREE.BufferGeometry, size = 65): TerrainEdge {
-  const indices: number[] = []
-  for (let r = 0; r < size; r++) for (let c = 0; c < size; c++) {
-    if (!r || !c || r === size - 1 || c === size - 1) indices.push(r * size + c)
-  }
-  const perimeter = [
-    ...Array.from({ length: size }, (_, c) => c),
-    ...Array.from({ length: size - 1 }, (_, r) => (r + 1) * size + size - 1),
-    ...Array.from({ length: size - 1 }, (_, c) => size * size - 2 - c),
-    ...Array.from({ length: size - 2 }, (_, r) => (size - 2 - r) * size),
-  ]
-  const skirtIndices = indices.map(index => size * size + perimeter.indexOf(index))
-  const skirtDepths = new Float32Array(indices.length)
-  const positions = new Float32Array(indices.length * 3), normals = new Float32Array(indices.length * 3)
+  const edgeCount = 4 * (size - 1)
+  const indices: number[] = new Array(edgeCount)
+  const skirtIndices: number[] = new Array(edgeCount)
+  const skirtDepths = new Float32Array(edgeCount)
+  const positions = new Float32Array(edgeCount * 3), normals = new Float32Array(edgeCount * 3)
   const p = geometry.getAttribute('position'), n = geometry.getAttribute('normal')
-  indices.forEach((index, i) => {
-    positions.set([p.getX(index), p.getY(index), p.getZ(index)], i * 3)
-    normals.set([n.getX(index), n.getY(index), n.getZ(index)], i * 3)
-    const lower = skirtIndices[i]
-    skirtDepths[i] = Math.hypot(p.getX(index) - p.getX(lower), p.getY(index) - p.getY(lower), p.getZ(index) - p.getZ(lower))
-  })
+  const gridCount = size * size
+  const last = size - 1
+  // Map each perimeter grid vertex directly to its clockwise skirt slot in O(1).
+  let k = 0
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      if (r && c && r !== last && c !== last) continue
+      const index = r * size + c
+      let perim: number
+      if (r === 0) perim = c
+      else if (c === last) perim = last + r
+      else if (r === last) perim = 2 * last + (last - c)
+      else perim = 3 * last + (last - r)
+      const lower = gridCount + perim
+      indices[k] = index
+      skirtIndices[k] = lower
+      const px = p.getX(index), py = p.getY(index), pz = p.getZ(index)
+      const o = k * 3
+      positions[o] = px; positions[o + 1] = py; positions[o + 2] = pz
+      normals[o] = n.getX(index); normals[o + 1] = n.getY(index); normals[o + 2] = n.getZ(index)
+      skirtDepths[k] = Math.hypot(px - p.getX(lower), py - p.getY(lower), pz - p.getZ(lower))
+      k++
+    }
+  }
   return { size, indices, positions, normals, skirtIndices, skirtDepths }
 }
 
