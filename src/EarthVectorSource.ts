@@ -24,6 +24,7 @@ const maskBytes = (size: number) => Math.ceil((size + 2 * MASK_GUTTER) ** 2 * (3
  * composites/crops vector geometry into filtered material and shoreline data. */
 export class EarthVectorSource {
   private entries = new Map<string, Entry>()
+  private byAddress = new Map<string, Set<Entry>>()
   private raw = new Map<string, SourceTile>()
   private wanted = new Set<string>()
   private desired = new Set<string>()
@@ -48,6 +49,21 @@ export class EarthVectorSource {
   readonly budget = 128 * 1024 * 1024
   private readonly rawBudget = 12 * 1024 * 1024
 
+  private indexAdd(entry: Entry) {
+    const addrKey = tileKey(entry.address)
+    let set = this.byAddress.get(addrKey)
+    if (!set) { set = new Set(); this.byAddress.set(addrKey, set) }
+    set.add(entry)
+  }
+
+  private indexRemove(entry: Entry) {
+    const addrKey = tileKey(entry.address)
+    const set = this.byAddress.get(addrKey)
+    if (!set) return
+    set.delete(entry)
+    if (set.size === 0) this.byAddress.delete(addrKey)
+  }
+
   private async metadata() {
     if (this.template || this.controller || this.disposed || performance.now() < this.metadataRetry) return
     const request = this.controller = new AbortController(), timeout = setTimeout(() => request.abort(), 15000)
@@ -71,7 +87,7 @@ export class EarthVectorSource {
       this.wanted.add(key)
       this.desired.add(key)
       let e = this.entries.get(key)
-      if (!e) { e = { ...request, key, used: now, retry: 0, bytes: 0, version: 0 }; this.entries.set(key, e) }
+      if (!e) { e = { ...request, key, used: now, retry: 0, bytes: 0, version: 0 }; this.entries.set(key, e); this.indexAdd(e) }
       e.used = now; e.priority = r.priority
       if ((!e.texture && !e.building) || e.address.z >= 13) for (const address of earthVectorTiles(e.address, e.sourceZoom)) {
         const rawKey = tileKey(address)
@@ -94,7 +110,10 @@ export class EarthVectorSource {
       tile.request?.abort()
       if (!tile.buffer && !tile.request) this.raw.delete(key)
     }
-    for (const [key, e] of this.entries) if (!this.wanted.has(key) && !e.texture && !e.building) this.entries.delete(key)
+    for (const [key, e] of this.entries) if (!this.wanted.has(key) && !e.texture && !e.building) {
+      this.entries.delete(key)
+      this.indexRemove(e)
+    }
     // Visible fallbacks stay pinned until their replacements are ready. Evicting
     // them to reserve future work causes a coarse/fine flash on every zoom step.
     this.reserve(0)
@@ -121,13 +140,23 @@ export class EarthVectorSource {
   }
 
   entry(address: TileAddress) {
-    let a = { ...address }
-    while (a.z >= 0) {
-      const matches = [...this.entries.values()].filter(e => e.texture && tileKey(e.address) === tileKey(a))
-      // Prefer the requested resolution; retain an older mask during upgrades.
-      const selected = matches.sort((x, y) => Number(this.wanted.has(y.key)) - Number(this.wanted.has(x.key)) || y.sourceZoom - x.sourceZoom || y.size - x.size)[0]
-      if (selected) return selected
-      a = { z: a.z - 1, x: Math.floor(a.x / 2), y: Math.floor(a.y / 2) }
+    let z = address.z, x = address.x, y = address.y
+    while (z >= 0) {
+      const bucket = this.byAddress.get(`${z}/${x}/${y}`)
+      if (bucket) {
+        let best: Entry | undefined
+        let bestWanted = -1
+        for (const e of bucket) {
+          if (!e.texture) continue
+          const w = this.wanted.has(e.key) ? 1 : 0
+          if (!best || w > bestWanted
+            || (w === bestWanted && (e.sourceZoom > best.sourceZoom || (e.sourceZoom === best.sourceZoom && e.size > best.size)))) {
+            best = e; bestWanted = w
+          }
+        }
+        if (best) return best
+      }
+      z--; x = Math.floor(x / 2); y = Math.floor(y / 2)
     }
   }
 
@@ -222,7 +251,7 @@ export class EarthVectorSource {
   private release(entry: Entry) {
     for (const t of [entry.texture, entry.surfaceTexture]) if (t) { t.dispose(); t.image.data = new Uint8Array(0) }
     entry.texture = undefined; entry.surfaceTexture = undefined; entry.mask = undefined
-    this.bytes -= entry.bytes; entry.bytes = 0; this.entries.delete(entry.key)
+    this.bytes -= entry.bytes; entry.bytes = 0; this.entries.delete(entry.key); this.indexRemove(entry)
   }
   clear() {
     this.wanted.clear(); this.desired.clear(); this.rawWanted.clear(); this.controller?.abort()

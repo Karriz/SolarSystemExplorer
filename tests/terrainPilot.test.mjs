@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import * as THREE from 'three'
-import { earthViewRoots, geoDirection, mercatorAddress, mercatorBounds, parseRegionalManifest, sampleTerrarium, terrainBounds, tileKey } from '../src/terrainPilot.ts'
+import { earthViewRoots, earthViewRootsStable, geoDirection, mercatorAddress, mercatorBounds, parseRegionalManifest, sampleTerrarium, terrainBounds, tileKey } from '../src/terrainPilot.ts'
 import { earthMeshSize, heightGrid, inheritHeightGrid, REGIONAL_TRIANGLE_BUDGET } from '../src/terrainLod.ts'
 import { terrainGeometry } from '../src/terrain.ts'
 import { decodeTerrain } from '../src/terrainDecode.ts'
@@ -415,4 +415,64 @@ test('fallback refinement refreshes regional borders even when the regional tile
   height=50;version++
   layer.update(camera,900,performance.now()+1200,true)
   close((radius()-1)*1737400,50,.01)
+})
+
+test('earthViewRootsStable retains its 2x2 zoom-8 root window across small movements near tile midpoints', () => {
+  // Choose a longitude sitting right on a z8 tile midpoint (x = 145.5 -> lon = 145.5/256*360 - 180).
+  const midLon = (145.5 / 256) * 360 - 180
+  const lat = 60.2
+  const initial = earthViewRootsStable(midLon - 0.05, lat)
+  assert.ok(initial.origin)
+  const initialKeys = initial.roots.map(tileKey).sort()
+  // Crossing the midpoint back and forth by +-0.15 degrees must NOT flip the root block.
+  for (const dLon of [0.05, 0.15, -0.10, 0.20, 0.0]) {
+    const next = earthViewRootsStable(midLon + dLon, lat, initial.origin)
+    assert.deepEqual(next.roots.map(tileKey).sort(), initialKeys)
+    assert.deepEqual(next.origin, initial.origin)
+  }
+  // Moving far past the 0.72-tile deadband (>1.1 deg at z8) cleanly shifts to the new window.
+  const shifted = earthViewRootsStable(midLon + 1.6, lat, initial.origin)
+  assert.notDeepEqual(shifted.origin, initial.origin)
+})
+
+test('Earth regional LOD remains stable across small camera rotations and brief glances away', async t => {
+  const body = new THREE.Mesh(new THREE.SphereGeometry(1), new THREE.MeshStandardMaterial())
+  const state = surfaceState()
+  const layer = new RegionalTerrainLayer(body, 'earth', state)
+  const root = mercatorAddress(25, 60.38, 13)
+  layer.addSource({
+    id: 'stable', body: 'earth', sampleSize: 129, root, maxZoom: 15, minHeight: 0, maxHeight: 200, resolution: 2,
+    credit: 'test', url: 'test', bounds: mercatorBounds,
+    load: async () => ({ heights: new Float32Array(129 * 129).fill(50), sampleSize: 129, decodeMs: 0, transferBytes: 100 }),
+  })
+  t.after(() => layer.dispose())
+  const dir = geoDirection(60.38, 25)
+  const camera = new THREE.PerspectiveCamera(48, 1, 1e-6, 10)
+  camera.position.copy(dir).multiplyScalar(1.00012)
+  camera.lookAt(0, 0, 0)
+  let tNow = 1000
+  for (let i = 0; i < 16; i++) {
+    tNow += 200
+    layer.update(camera, 900, tNow, true)
+    await flush()
+  }
+  const settledMax = layer.metrics().maxLevel
+  const settledVisible = layer.metrics().visible
+  assert.ok(settledMax >= 14, `Expected settled Earth LOD >= 14, got ${settledMax}`)
+
+  // Small camera yaw/tilt jitter should keep the loaded maxLevel unchanged.
+  camera.rotateY(0.03)
+  tNow += 200
+  layer.update(camera, 900, tNow, true)
+  assert.equal(layer.metrics().maxLevel, settledMax)
+
+  // Brief glance away (off-screen for < 1 s) and look back should immediately restore loaded LOD.
+  camera.rotateY(1.2)
+  tNow += 300
+  layer.update(camera, 900, tNow, true)
+  camera.lookAt(0, 0, 0)
+  tNow += 300
+  layer.update(camera, 900, tNow, true)
+  assert.equal(layer.metrics().maxLevel, settledMax)
+  assert.equal(layer.metrics().visible, settledVisible)
 })

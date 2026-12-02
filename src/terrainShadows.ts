@@ -16,27 +16,36 @@ export function fitTerrainShadow(light: THREE.DirectionalLight, camera: THREE.Pe
   const reach = maxReachMeters !== undefined
     ? Math.max(1200 / METERS_PER_AU, Math.min(maxReachMeters / METERS_PER_AU, horizon))
     : Math.max(30000 / METERS_PER_AU, horizon)
-  // The supported Earth/Moon terrain envelope includes 4x relief. Allow for
-  // curvature below the tangent plane as coverage grows with altitude.
-  const relief = 50000 / METERS_PER_AU
+  // The supported Earth/Moon terrain envelope includes 4x relief. For tight Earth
+  // close-up city shadows (maxReachMeters), bound local vertical relief proportionally
+  // so a 50 km vertical envelope does not project into a 50+ km shadow map and blur
+  // building/tree shadows into 50 m texels.
+  const relief = maxReachMeters !== undefined
+    ? Math.min(50000, Math.max(1000, maxReachMeters * 0.55)) / METERS_PER_AU
+    : 50000 / METERS_PER_AU
   const radial = ground.clone().sub(bodyCenter).normalize()
   const tangentX = new THREE.Vector3().crossVectors(radial, Math.abs(radial.y) > .95
     ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0)).normalize()
   const tangentY = new THREE.Vector3().crossVectors(radial, tangentX)
-  const points = [camera.position.clone(), ground.clone()]
+  const boxPoints: THREE.Vector3[] = []
   for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
-    points.push(ground.clone().addScaledVector(tangentX, sx * reach).addScaledVector(tangentY, sy * reach)
+    boxPoints.push(ground.clone().addScaledVector(tangentX, sx * reach).addScaledVector(tangentY, sy * reach)
       .addScaledVector(radial, sz > 0 ? relief : -relief - reach * reach / bodyRadius))
   }
+  const points = [camera.position.clone(), ground.clone(), ...boxPoints]
   const up = Math.abs(sunlight.y) > .95 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0)
   const x = new THREE.Vector3().crossVectors(up, sunlight).normalize()
   const y = new THREE.Vector3().crossVectors(sunlight, x).normalize()
-  const xs = points.map(p => p.dot(x)), ys = points.map(p => p.dot(y))
+  // For tight Earth close-up shadows, derive frustum width/height from the
+  // ground-centered box so camera motion does not continuously rescale texels.
+  const spanPoints = maxReachMeters !== undefined ? boxPoints : points
+  const xs = spanPoints.map(p => p.dot(x)), ys = spanPoints.map(p => p.dot(y))
   const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys)
   // Padding keeps the focused view inside the fully shadowed region, leaving
   // the map's outer band available for a gradual transition to distant light.
-  const halfX = Math.max(500 / METERS_PER_AU, (maxX - minX) * .65)
-  const halfY = Math.max(500 / METERS_PER_AU, (maxY - minY) * .65)
+  const pad = maxReachMeters !== undefined ? .56 : .65
+  const halfX = Math.max(500 / METERS_PER_AU, (maxX - minX) * pad)
+  const halfY = Math.max(500 / METERS_PER_AU, (maxY - minY) * pad)
   const texelX = halfX * 2 / light.shadow.mapSize.x, texelY = halfY * 2 / light.shadow.mapSize.y
   const centerX = Math.round((minX + maxX) * .5 / texelX) * texelX
   const centerY = Math.round((minY + maxY) * .5 / texelY) * texelY
@@ -46,7 +55,7 @@ export function fitTerrainShadow(light: THREE.DirectionalLight, camera: THREE.Pe
   // the footprint with the body's outer sphere to bound the sunward depth.
   const dx = Math.max(0, Math.abs(centerX - bodyCenter.dot(x)) - halfX)
   const dy = Math.max(0, Math.abs(centerY - bodyCenter.dot(y)) - halfY)
-  const outerRadius = bodyRadius + relief
+  const outerRadius = bodyRadius + (maxReachMeters !== undefined ? Math.max(relief, 12000 / METERS_PER_AU) : relief)
   const front = bodyCenter.dot(sunlight) + Math.sqrt(Math.max(0, outerRadius * outerRadius - dx * dx - dy * dy))
   const zs = points.map(p => p.dot(sunlight))
   const margin = 1000 / METERS_PER_AU
@@ -62,7 +71,7 @@ export function fitTerrainShadow(light: THREE.DirectionalLight, camera: THREE.Pe
   shadow.updateProjectionMatrix()
   light.shadow.bias = -.25 / ((shadow.far - shadow.near) * METERS_PER_AU)
   const texelMeters = Math.max(texelX, texelY) * METERS_PER_AU
-  light.shadow.normalBias = (maxReachMeters !== undefined ? Math.max(0.65, texelMeters * 0.65) : 0.5) / METERS_PER_AU
+  light.shadow.normalBias = (maxReachMeters !== undefined ? Math.max(0.35, texelMeters * 0.45) : 0.5) / METERS_PER_AU
   return { points, reach }
 }
 

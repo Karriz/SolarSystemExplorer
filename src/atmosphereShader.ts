@@ -380,7 +380,9 @@ export function atmosphereViewShader(profile: AtmosphereProfile) {
           if (crossing > start && crossing < end) {
             vec3 pCloud = origin + direction * crossing;
             float density = atmEarthCloudDensity(pCloud, crossing);
-            float alpha = smoothstep(0.04, 0.90, density) * 0.93;
+            // Smoothly dissolve the 8 km cloud shell right at the lens during orbital-to-city descent.
+            float nearCloudFade = smoothstep(0.6, 4.5, crossing);
+            float alpha = smoothstep(0.04, 0.90, density) * 0.93 * nearCloudFade;
             if (alpha > 0.001) {
               // Convert cloud radiance into unit-solar space to match outer atmSolar multiply.
               vec3 cloudRad = atmEarthCloudRadiance(pCloud, direction, density) / max(atmSolar, vec3(1e-6));

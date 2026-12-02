@@ -1364,12 +1364,16 @@ export class ExplorerScene {
         ?? this.camera.position.clone().addScaledVector(inward, Math.max(100, this.lastAltitudeMeters) / 149_597_870_700)
       const sunlight = this.sunLight.position.clone().sub(selectedBody.position).normalize()
       let maxReach: number | undefined
-      if (this.selected === 'earth' && this.lastAltitudeMeters < 12000) {
-        // Quantize Earth close-up shadow reach to discrete steps with hysteresis
-        // so moving the camera does not continuously rescale shadow texels and flicker walls.
-        const desired = Math.max(2000, this.lastAltitudeMeters * 3.5)
+      if (this.selected === 'earth' && this.lastAltitudeMeters < 35000) {
+        // Quantize Earth shadow reach across discrete tiers with hysteresis so
+        // moving the camera never continuously rescales shadow texels or jumps at 12 km.
+        const desired = Math.max(1000, this.lastAltitudeMeters * 3.0)
         if (desired > this.earthShadowReach * 1.25 || desired < this.earthShadowReach * 0.55) {
-          this.earthShadowReach = desired <= 2500 ? 2500 : desired <= 5000 ? 5000 : desired <= 10000 ? 10000 : 20000
+          this.earthShadowReach = desired <= 1200 ? 1200
+            : desired <= 2500 ? 2500
+            : desired <= 5000 ? 5000
+            : desired <= 10000 ? 10000
+            : desired <= 20000 ? 20000 : 35000
         }
         maxReach = this.earthShadowReach
       }

@@ -22,14 +22,36 @@ export function mercatorBounds({ z, x, y }: TileAddress): TileBounds {
   const latitude = (v: number) => THREE.MathUtils.radToDeg(Math.atan(Math.sinh(Math.PI * (1 - 2 * v / n))))
   return { west: x / n * 360 - 180, east: (x + 1) / n * 360 - 180, north: latitude(y), south: latitude(y + 1), span: 360 / n }
 }
+export type EarthRootOrigin = { x0: number; y0: number }
 /** Four native roots surround the viewed ground. Only visible descendants are
  * fetched; this expands coverage without preparing a world-sized archive. */
 export function earthViewRoots(lon: number, lat: number): TileAddress[] {
-  if (lat < -85.0511287 || lat > 85.0511287) return []
+  return earthViewRootsStable(lon, lat).roots
+}
+/** Spatial hysteresis keeps the active 2x2 zoom-8 root window locked across
+ * small pans and horizon tilts near tile midpoints, preventing subtree drops. */
+export function earthViewRootsStable(lon: number, lat: number, previous?: EarthRootOrigin): { roots: TileAddress[]; origin?: EarthRootOrigin } {
+  if (lat < -85.0511287 || lat > 85.0511287) return { roots: [] }
   const n = 256, x = (lon + 180) / 360 * n
   const y = (1 - Math.asinh(Math.tan(THREE.MathUtils.degToRad(lat))) / Math.PI) / 2 * n
-  const x0 = Math.floor(x - .5), y0 = THREE.MathUtils.clamp(Math.floor(y - .5), 0, n - 2)
-  return [0, 1, 2, 3].map(i => ({ z: 8, x: ((x0 + i % 2) % n + n) % n, y: y0 + Math.floor(i / 2) }))
+  let x0: number, y0: number
+  if (previous) {
+    const cx = previous.x0 + 1, cy = previous.y0 + 1
+    const dx = ((x - cx + n * 0.5) % n + n) % n - n * 0.5
+    const dy = y - cy
+    if (Math.abs(dx) <= 0.72 && Math.abs(dy) <= 0.72) {
+      x0 = previous.x0
+      y0 = previous.y0
+    } else {
+      x0 = ((Math.floor(x - 0.5) % n) + n) % n
+      y0 = THREE.MathUtils.clamp(Math.floor(y - 0.5), 0, n - 2)
+    }
+  } else {
+    x0 = ((Math.floor(x - 0.5) % n) + n) % n
+    y0 = THREE.MathUtils.clamp(Math.floor(y - 0.5), 0, n - 2)
+  }
+  const roots = [0, 1, 2, 3].map(i => ({ z: 8, x: ((x0 + i % 2) % n + n) % n, y: y0 + Math.floor(i / 2) }))
+  return { roots, origin: { x0, y0 } }
 }
 export function tileKey(a: TileAddress) { return `${a.z}/${a.x}/${a.y}` }
 export function insideRoot(a: TileAddress, root: TileAddress) {

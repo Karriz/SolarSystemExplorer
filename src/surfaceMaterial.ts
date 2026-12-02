@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { configureTerrainShadowFade } from './terrainShadows.ts'
 
-export const MAX_SURFACE_CLIPS = 32
+export const MAX_SURFACE_CLIPS = 48
 
 export type SurfaceState = {
   detail: { value: number }; clips: { value: THREE.Vector4[] }; clipCount: { value: number }
